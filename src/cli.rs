@@ -390,6 +390,7 @@ impl Cli {
                     if ty == "number" && !v.parse::<f64>().is_ok_and(|x| x.is_finite() && x > 0.) {
                         return Err(usage(format!("{key} needs a positive number")));
                     }
+                    value = Some(v.to_owned())
                 }
                 self.args.insert(canonical[2..].into(), value.unwrap());
             }
