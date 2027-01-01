@@ -75,6 +75,12 @@ def check_install(hexu: str) -> None:
 
     class GitHub(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
+            self.serve_asset(send_body=True)
+
+        def do_HEAD(self) -> None:
+            self.serve_asset(send_body=False)
+
+        def serve_asset(self, *, send_body: bool) -> None:
             path = self.path
             latest_tag = (
                 server_latest
@@ -89,7 +95,8 @@ def check_install(hexu: str) -> None:
                 self.send_header("Location", path.replace("latest", f"tag/{latest_tag}"))
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if send_body:
+                self.wfile.write(body)
 
         def log_message(self, format: str, *args: object) -> None:
             pass
@@ -147,12 +154,13 @@ def check_install(hexu: str) -> None:
         release(server_latest, ui_latest, OLD_PASEO % "two", "#!/bin/sh\nexit 127\n")
         done = run("install")
         assert done.returncode == 0 and ("left out hexu-ui" in done.stderr) == has_ui, done
-        assert installed() == ("two", False)
+        assert installed() == ("two", has_ui)
         assert other.read_text(encoding="utf-8") == "other install"
         other.unlink()
         (links / "hexu-server").rename(other)
-        assert json.loads(run("install").stdout)["changed"] is True
-        assert installed() == ("two", False)
+        done = run("update", "--only-daemon")
+        assert done.returncode == 0 and json.loads(done.stdout)["changed"], done
+        assert installed() == ("two", has_ui)
         assert os.readlink(other) == os.readlink(links / "hexu-server") == str(opt / "current/paseo")
         assert str(other) not in run("doctor").stdout
         other.unlink()
@@ -160,7 +168,7 @@ def check_install(hexu: str) -> None:
         assert run("rollback").returncode == 0
         assert os.readlink(other) == os.readlink(links / "hexu-server") == str(opt / "current/hexu-server")
         assert os.readlink(opt / "current/paseo") == "hexu-server"
-        assert run("rollback").returncode == 0 and installed() == ("two", False)
+        assert run("rollback").returncode == 0 and installed() == ("two", has_ui)
         other.unlink()
         other.symlink_to("/another/installation/paseo")
 
@@ -175,7 +183,7 @@ def check_install(hexu: str) -> None:
         release(server_latest, ui_latest, "#!/bin/sh\nexit 1\n", UI)
         done = run("install")
         assert done.returncode != 0 and "could not unpack itself" in done.stderr, done
-        assert installed() == ("two", False)
+        assert installed() == ("two", has_ui)
 
         local = Path(root) / names[0]
         local.write_text(PASEO % "local", encoding="utf-8")
@@ -183,14 +191,14 @@ def check_install(hexu: str) -> None:
         digest = hashlib.sha256(local.read_bytes()).hexdigest()
         Path(f"{local}.sha256").write_text(f"{digest}  {names[0]}\n", encoding="utf-8")
         assert run("install", str(local)).returncode == 0
-        assert installed() == ("local", False)
+        assert installed() == ("local", has_ui)
 
         kept = [f"paseo-1.2.3-porffor-{host}{revision}" for revision in ("", "-2", "-3")]
         assert os.readlink(opt / "current") == kept[2]
         assert (opt / "previous").read_text() == f"{kept[1]}\n"
         assert run("rollback").returncode == 0
-        assert os.readlink(opt / "current") == kept[1] and installed() == ("two", False)
-        assert sorted(os.listdir(links)) == ["hexu-server", "paseo"], "a draft stays"
+        assert os.readlink(opt / "current") == kept[1] and installed() == ("two", has_ui)
+        assert sorted(os.listdir(links)) == sorted(["paseo", *commands]), "a draft stays"
         store = ["versions"] if has_ui else []
         assert sorted(os.listdir(opt)) == ["current", *kept, "previous", "release", *store]
         assert run("remove").returncode == 0
