@@ -596,7 +596,7 @@ pub fn apply(c: &Cli, p: &Paths, changed: bool) -> Result<bool> {
     change(c, p, &target, if restart { "restart" } else { "reload" })?;
     Ok(true)
 }
-/// Adds to `e`, a failed start, that another program has the port of `endpoint`.
+/// Reports an occupied port after the daemon failed to start.
 fn port_taken(e: Error, endpoint: &str) -> Error {
     let Ok(address) = endpoint.parse::<std::net::SocketAddr>() else {
         return e;
@@ -610,11 +610,11 @@ fn port_taken(e: Error, endpoint: &str) -> Error {
     let hint = if unit["unit"] == "paseo.service" && unit["active"] == "active" {
         "the old Paseo service holds it. Move it to hexu with: hexu migrate --apply, or stop it with: systemctl --user stop paseo.service".to_owned()
     } else {
-        "often an older Paseo or TurboPaseo daemon. Quit that program and run hexu start again, or set another daemon.listen address in the config.json of the daemon home".to_owned()
+        "Stop the program using this port and run hexu start again, or change daemon.listen in the daemon home config.json. See hexu logs for startup details.".to_owned()
     };
     error(
         e.kind,
-        format!("{}; {address} is already used by another program", e.message),
+        format!("hexu-server could not start because {address} is already used by another program."),
     )
     .hint(hint)
 }
@@ -682,7 +682,10 @@ fn a_failed_start_names_a_taken_port() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = held.local_addr().unwrap().to_string();
     let e = port_taken(error("daemon", "it ended"), &endpoint);
-    assert!(e.message.contains("already used by another program"), "{}", e.message);
+    assert_eq!(
+        e.message,
+        format!("hexu-server could not start because {endpoint} is already used by another program.")
+    );
     assert!(e.hint.is_some());
     drop(held);
     // A program that another test starts has the open files of this process for a moment.
