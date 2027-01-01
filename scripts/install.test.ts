@@ -1,6 +1,6 @@
 // Runs install.sh for macOS and Linux against a stand-in for GitHub's split repos.
 // On a Mac it uses the real disk image tools, elsewhere fakes of them.
-// Run: HEXU_BINARY=target/debug/hexu node --test scripts/install.test.ts
+// Run: HEXU_BINARY=<hexu-cli checkout>/target/debug/hexu node --test scripts/install.test.ts
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -52,8 +52,10 @@ const server = createServer((request, response) => {
     }
     if (path === `${repo}/releases/latest`) {
       const latest = latestByRepo.get(repo);
-      if (!latest) return response.writeHead(404).end();
-      return response.writeHead(302, { location: `http://${request.headers.host}${repo}/releases/tag/${latest}` }).end();
+      if (latest === undefined) return response.writeHead(404).end();
+      // "" is a repository without releases, which GitHub redirects to its release list.
+      const page = latest === "" ? "releases" : `releases/tag/${latest}`;
+      return response.writeHead(302, { location: `http://${request.headers.host}${repo}/${page}` }).end();
     }
     if (path === `${repo}/releases.atom`) {
       const tags = tagsByRepo.get(repo) ?? [];
@@ -582,6 +584,60 @@ test("Linux installer preserves other daemon install failures", async () => {
   assert.deepEqual(done.commands, ["hexu"]);
 });
 
+/** A macOS CLI whose `install` fails with `$DAEMON_ERROR`, beside releases without a daemon for macOS. */
+function macWithoutDaemon(): void {
+  reset(true);
+  const cli = `#!/bin/sh
+case "$*" in
+  "install --output text") printf 'hexu: %s\\n' "$DAEMON_ERROR" >&2; exit 3 ;;
+  "skills install --all") echo "skills install --all" >> "$HEXU_PREFIX/calls" ;;
+  *) exit 1 ;;
+esac
+`;
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { [HEXU]: cli });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { "hexu-server-linux-x64": "daemon" });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.14", { [DMG]: image("one") });
+}
+
+const github = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+test("installs the macOS CLI, app and skills when no daemon release is published", async () => {
+  macWithoutDaemon();
+  for (const error of [
+    `no release found for ${HOST}`,
+    `${github()}${SERVER_REPO}/releases/latest does not exist`,
+    `${github()}${SERVER_REPO}/releases/download/hexu-server-v0.23.2-1/${LEGACY_PASEO}.sha256 does not exist`,
+    `no release found for maci0/hexu-server\nsee: ${github()}${SERVER_REPO}/releases`,
+  ]) {
+    const done = await install({ existing: "none", env: { DAEMON_ERROR: error } });
+    assert.equal(done.status, 0, done.output);
+    assert.match(done.output, new RegExp(`hexu-server is not published for ${HOST} yet.*hexu install`));
+    assert.equal(done.version, "one");
+    assert.deepEqual(done.commands, ["hexu"]);
+    assert.equal(done.calls, "skills install --all\n");
+    assert.match(done.output, /Open hexu\.app to connect to another computer/);
+    assert.match(done.output, /Run "hexu install" once hexu-server is published/);
+    assert.doesNotMatch(done.output, /setup starts the daemon/);
+  }
+});
+
+test("macOS installer preserves other daemon install failures", async () => {
+  macWithoutDaemon();
+  const done = await install({ existing: "none", env: { DAEMON_ERROR: "cannot reach github.com" } });
+  assert.equal(done.status, 3, done.output);
+  assert.match(done.output, /cannot reach github\.com/);
+  assert.match(done.output, /daemon is not\. Run ".*\/hexu install" to try again/);
+  assert.equal(done.calls, undefined);
+});
+
+test("does not claim a daemon when neither it nor the macOS app is installed", async () => {
+  macWithoutDaemon();
+  broken = `${DMG}.sha256`;
+  const done = await install({ existing: "none", env: { DAEMON_ERROR: `no release found for ${HOST}` } });
+  assert.equal(done.status, 1, done.output);
+  assert.match(done.output, /The hexu command is installed, but hexu\.app is not/);
+});
+
 /** A Linux CLI that records its calls, and a UI that answers `--version`. */
 function linuxRelease(ui = "#!/bin/sh\necho hexu-ui 1.0.1\n"): void {
   reset(true);
@@ -696,7 +752,7 @@ test("macOS install.sh leaves existing Paseo.app and LaunchAgents untouched", as
   assert.equal(existsSync(join(appsDir, "hexu.app", "Contents", "MacOS", "hexu-ui")), true);
 });
 
-test("install.sh + hexu install preserves an existing regular Paseo install byte-for-byte while installing side-by-side", async () => {
+test("install.sh + hexu install preserves an existing regular Paseo install byte-for-byte while installing side-by-side", async (t) => {
   if (process.platform === "win32") return;
   const realHost =
     process.platform === "darwin"
@@ -709,7 +765,10 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   if (realHost === "") return;
 
   const binaryPath = process.env.HEXU_BINARY ?? join(import.meta.dirname, "..", "builds", `hexu-${realHost}`);
-  if (!existsSync(binaryPath)) return;
+  if (!existsSync(binaryPath)) {
+    assert.ok(!process.env.HEXU_BINARY, `${binaryPath} does not exist`);
+    return t.skip("set HEXU_BINARY to a hexu executable");
+  }
   const hexuBinary = readFileSync(binaryPath);
   const makeMockServer = (ver: string, innerBin = "hexu-server") =>
     [
@@ -773,7 +832,8 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   if (realHost === "linux-x64") {
     const missingDaemonTag = latestByRepo.get(SERVER_REPO)!;
     latestByRepo.delete(SERVER_REPO);
-    for (const missing of ["no release", "other platforms only"]) {
+    for (const missing of ["no release", "empty repository", "other platforms only"]) {
+      if (missing === "empty repository") latestByRepo.set(SERVER_REPO, "");
       if (missing === "other platforms only") {
         releaseIn(SERVER_REPO, "hexu-server-v0.23.3", { "hexu-server-windows-x64.exe": "other host" });
       }

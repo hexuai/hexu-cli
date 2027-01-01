@@ -505,7 +505,8 @@ if [ "$os" = Darwin ]; then
   fi
 fi
 daemon_missing=""
-if [ "$host" = "linux-x64" ]; then
+# Linux leaves the choice of release to hexu. On macOS an empty tag means that none was found above.
+if [ -z "$daemon_tag" ]; then
   if HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install --output text </dev/null 2>"$tmp_dir/daemon-install.err"; then
     cat "$tmp_dir/daemon-install.err" >&2
   else
@@ -514,6 +515,7 @@ if [ "$host" = "linux-x64" ]; then
     case "$(tail -n 1 "$tmp_dir/daemon-install.err")" in
       "hexu: no release found for $host" | \
       "hexu: $github_base/$SERVER_REPO/releases/latest does not exist" | \
+      "see: $github_base/$SERVER_REPO/releases" | \
       "hexu: $github_base/$SERVER_REPO/releases/download/"*"/$legacy_server_asset.sha256 does not exist")
         daemon_missing=1
         printf 'Warning: hexu-server is not published for %s yet. Run `hexu install` once it is available.\n' "$host" >&2
@@ -524,7 +526,7 @@ if [ "$host" = "linux-x64" ]; then
         ;;
     esac
   fi
-elif [ -n "$daemon_tag" ] && [ "$daemon_tag" != "$server_latest" ]; then
+elif [ "$daemon_tag" != "$server_latest" ]; then
   fetch "$SERVER_REPO" "$daemon_tag" "$daemon_asset" || daemon_failed 1
   HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/$daemon_asset" </dev/null || daemon_failed "$?"
 else
@@ -533,9 +535,10 @@ fi
 
 if [ "$host" = "linux-x64" ]; then
   install_newer_linux_ui
-  if [ -n "$daemon_missing" ]; then
-    HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" skills install --all </dev/null
-  fi
+fi
+# `hexu install` adds the skills, and it did not get that far without a daemon.
+if [ -n "$daemon_missing" ]; then
+  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" skills install --all </dev/null
 fi
 
 case ":${PATH:-}:" in
@@ -546,17 +549,26 @@ case ":${PATH:-}:" in
 esac
 
 if [ -n "$app_missing" ]; then
-  printf '\nThe hexu command and the daemon are installed, but hexu.app is not\n' >&2
+  installed="command and the daemon are"
+  [ -z "$daemon_missing" ] || installed="command is"
+  printf '\nThe hexu %s installed, but hexu.app is not\n' "$installed" >&2
   exit 1
 fi
 
-printf '\nNext steps:\n'
+# The desktop client that this computer can open now.
+client=""
 if [ "$os" = Darwin ]; then
-  printf '  Open hexu.app. Its setup starts the daemon and finds your coding tools.\n'
+  client="Open hexu.app"
 elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -x "$BIN_DIR/hexu-ui" ]; then
-  printf '  Run hexu-ui. Its setup starts the daemon and finds your coding tools.\n'
-elif [ -n "$daemon_missing" ]; then
+  client="Run hexu-ui"
+fi
+
+printf '\nNext steps:\n'
+if [ -n "$daemon_missing" ]; then
+  [ -z "$client" ] || printf '  %s to connect to another computer.\n' "$client"
   printf '  Run "hexu install" once hexu-server is published.\n'
+elif [ -n "$client" ]; then
+  printf '  %s. Its setup starts the daemon and finds your coding tools.\n' "$client"
 else
   printf '  hexu start    start the daemon on this computer\n'
   printf '  hexu pair     connect to it from another device\n'
