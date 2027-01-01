@@ -16,7 +16,7 @@ curl -fsSL https://hexu.ai/install.sh | sh
 
 ### Windows
 
-Download `hexu-installer-windows-x64.exe` from [Releases](https://github.com/maci0/hexu-cli/releases) and run it to install `hexu` and `hexu-ui`.
+Download `hexu-installer-windows-x64.exe` from [Releases](https://github.com/maci0/hexu-cli/releases) and run it to install `hexu`, `hexu-ui`, and `hexu-server`.
 
 ### Run from source
 
@@ -47,11 +47,11 @@ gust cargo build --release --locked --bin hexu -j 64
 | `hexu update --check` | Check for newer `hexu`, `hexu-ui`, and `hexu-server` releases |
 | `hexu status` | Inspect installed binaries, running service, and cgroup limits |
 | `hexu skills sync` | Sync bundled hexu skills into agent tool directories |
-| `hexu ssh <host>` | Forward and connect to a remote hexu backend over SSH |
+| `hexu ssh <host>` | Forward and connect to a remote Hexu server over SSH |
 
-## Backends
+## Releases
 
-`hexu` manages backends through one CLI interface. Today it integrates with the `hexu-paseo` backend via `hexu-server`, while keeping commands and home layout (`~/.hexu/<backend>`) ready for additional backends.
+`hexu-v*` releases contain the CLI and Windows installer. The UI and Tokio server gateway publish on [independent release tracks](docs/architecture.md#component-releases).
 
 ## Documentation
 
@@ -64,5 +64,5 @@ gust cargo build --release --locked --bin hexu -j 64
 
 - [maci0/hexu](https://github.com/maci0/hexu): umbrella documentation, plugins, and examples
 - [maci0/hexu-ui](https://github.com/maci0/hexu-ui): native desktop, web, and mobile UI
-- [maci0/hexu-server](https://github.com/maci0/hexu-server): native background service and Porffor AOT packaging
+- [maci0/hexu-server](https://github.com/maci0/hexu-server): Tokio gateway and self-extracting server bundle
 - [maci0/hexu-paseo](https://github.com/maci0/hexu-paseo): Paseo backend runtime
