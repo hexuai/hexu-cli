@@ -3,9 +3,10 @@ pub(super) fn update(
     c: &Cli,
     p: &Paths,
     tag: &str,
-    sum: &str,
+    source: &Source,
     existing: Option<Ui>,
 ) -> Result<bool> {
+    let sum = source.sum.as_str();
     let root = existing
         .as_ref()
         .and_then(|u| u.path.parent())
@@ -27,7 +28,14 @@ pub(super) fn update(
     let disk = media.path().join("disk");
     fs::create_dir(&disk)?;
     let dmg = media.path().join("hexu-ui-macos.dmg");
-    asset(c, UI_REPO, tag, "hexu-ui-macos.dmg", sum, &dmg)?;
+    asset(
+        c,
+        source.repo,
+        &source.tag,
+        "hexu-ui-macos.dmg",
+        sum,
+        &dmg,
+    )?;
     let stage = tempfile::tempdir_in(&root)?;
     let staged = stage.path().join("hexu.app");
     if !Command::new("hdiutil")

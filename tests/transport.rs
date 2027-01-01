@@ -234,13 +234,19 @@ mod releases {
                 .to_string()
             } else if path.starts_with("/repos/hexuai/hexu-ui/releases") {
                 json!([
-                    {"tag_name": "hexu-ui-v3.0.1", "assets": [{"name": "hexu-ui-linux-x64.AppImage"}]}
+                    {"tag_name": "hexu-ui-v3.0.1", "assets": [{"name": "hexu-ui-linux-x64"}]},
+                    {"tag_name": "hexu-ui-v3.0.0", "assets": [{"name": "hexu-ui-linux-x64.AppImage"}]}
+                ])
+                .to_string()
+            } else if path.starts_with("/repos/hexuai/hexu/releases") {
+                json!([
+                    {"tag_name": "hexu-packages-v3.0.1", "assets": [{"name": "hexu-ui-linux-x64.AppImage"}]}
                 ])
                 .to_string()
             } else if path == "/hexuai/hexu-server/releases/latest" {
                 status = "302 Found\r\nLocation: /hexuai/hexu-server/releases/tag/v5.0.0-hexu-1";
                 String::new()
-            } else if path == "/hexuai/hexu-ui/releases/download/hexu-ui-v3.0.1/hexu-ui-linux-x64.AppImage.sha256" {
+            } else if path == "/hexuai/hexu/releases/download/hexu-packages-v3.0.1/hexu-ui-linux-x64.AppImage.sha256" {
                 "f".repeat(64)
             } else if path == "/hexuai/hexu-cli/releases/download/hexu-v900.1.2-3/hexu-linux-x64.sha256" {
                 format!("{checksum}  hexu-linux-x64\n")
@@ -261,7 +267,7 @@ mod releases {
         let tmp = tempfile::tempdir().unwrap();
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let server = thread::spawn(move || serve(l, 6, SCRIPT, &"a".repeat(64)));
+        let server = thread::spawn(move || serve(l, 7, SCRIPT, &"a".repeat(64)));
         let j = json_output(
             isolated(&tmp)
                 .env("HEXU_GITHUB", url)

@@ -18,10 +18,13 @@ The installer and updater resolve each component from its own repository and tag
 | Release repository | Tag series | Delivers |
 | --- | --- | --- |
 | [hexuai/hexu-cli](https://github.com/hexuai/hexu-cli/releases) | `hexu-v*` | CLI and Windows installer |
-| [hexuai/hexu-ui](https://github.com/hexuai/hexu-ui/releases) | `hexu-ui-v*` | UI builds and platform packages |
+| [hexuai/hexu-ui](https://github.com/hexuai/hexu-ui/releases) | `hexu-ui-v*` | UI programs. Releases up to 1.1.17 also have the desktop packages |
+| [hexuai/hexu](https://github.com/hexuai/hexu/releases) | `hexu-packages-v*` | Desktop packages of the `hexu-ui-v*` release with the same version: AppImage, Flatpak and macOS disk image |
 | [hexuai/hexu-server](https://github.com/hexuai/hexu-server/releases) | `hexu-server-v*` | Self-extracting bundle with the gateway, sibling backend binaries, and bundled plugins |
 
 `hexu-server-v1.0.0` is the gateway release tag. The bundled `hexu-paseo` backend comes from the fork's `0.23.2-tp` line and has its own version. `hexu update --check` shows available component updates.
+
+The updater and `install.sh` take the AppImage and the macOS app from the newest version in either of the two repositories, and from `hexuai/hexu` if both have it. They record and report it as `hexu-ui-v*`, which is the name that hexu-ui compares after an update.
 
 ## Managed server
 

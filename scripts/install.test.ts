@@ -20,6 +20,7 @@ const LEGACY_PASEO = `hexud-${HOST}`;
 const DMG = "hexu-ui-macos.dmg";
 const CLI_REPO = "/hexuai/hexu-cli";
 const UI_REPO = "/hexuai/hexu-ui";
+const PACKAGES_REPO = "/hexuai/hexu";
 const SERVER_REPO = "/hexuai/hexu-server";
 const realBackend = process.env.HEXU_E2E_BACKEND;
 
@@ -44,7 +45,7 @@ const server = createServer((request, response) => {
     return request.socket.destroy();
   }
 
-  for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
+  for (const repo of [CLI_REPO, UI_REPO, PACKAGES_REPO, SERVER_REPO]) {
     if (path.startsWith(`/repos${repo}/releases`)) {
       const list = apiReleasesByRepo.get(repo) ?? null;
       if (list === null) return response.writeHead(404).end();
@@ -150,7 +151,7 @@ function reset(enableApi = false): void {
   broken = "";
   brokenStatus = 500;
   flaky.clear();
-  for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
+  for (const repo of [CLI_REPO, UI_REPO, PACKAGES_REPO, SERVER_REPO]) {
     tagsByRepo.set(repo, []);
     apiReleasesByRepo.set(repo, enableApi ? [] : null);
   }
@@ -367,6 +368,63 @@ test("installs hexu, hexu-server and hexu.app from split repositories", async ()
   assert.deepEqual(JSON.parse(done.record!), { tag: "hexu-ui-v1.1.14", sha256: sum, path: done.app });
 });
 
+/** hexu-ui 1.1.17 with its own packages, and 1.1.18 with programs only. */
+function splitUi(): void {
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { [HEXU]: hexu("hexu-v1.1.7") });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [SERVER]: "daemon" });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.17", { "hexu-ui-linux-x64": "", [DMG]: image("1.1.17") });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.18", { "hexu-ui-linux-x64": "" });
+  releaseIn(PACKAGES_REPO, "hexu-installer-v9.0.0", { "hexu-installer-windows-x64.exe": "" });
+}
+
+for (const api of [true, false]) {
+  const how = api ? "with" : "without";
+
+  test(`takes the macOS app from the package release, ${how} the releases API`, async () => {
+    reset(api);
+    splitUi();
+    releaseIn(PACKAGES_REPO, "hexu-packages-v1.1.18", { [DMG]: image("1.1.18") }, { makeLatest: false });
+    const done = await install();
+    assert.equal(done.status, 0, done.output);
+    assert.equal(done.version, "1.1.18");
+    assert.match(done.output, /Downloading hexu-ui-macos\.dmg from hexu-packages-v1\.1\.18/);
+    const sum = createHash("sha256").update(files.get(`${PACKAGES_REPO}/releases/download/hexu-packages-v1.1.18/${DMG}`)!).digest("hex");
+    // hexu-ui knows itself by this tag.
+    assert.deepEqual(JSON.parse(done.record!), { tag: "hexu-ui-v1.1.18", sha256: sum, path: done.app });
+  });
+
+  test(`takes the macOS app of hexu-ui 1.1.17 until there is a package release, ${how} the releases API`, async () => {
+    reset(api);
+    splitUi();
+    const done = await install();
+    assert.equal(done.status, 0, done.output);
+    assert.equal(done.version, "1.1.17");
+    assert.equal(JSON.parse(done.record!).tag, "hexu-ui-v1.1.17");
+  });
+}
+
+test("finds the newer macOS app when only the list of packages is unavailable", async () => {
+  reset(true);
+  splitUi();
+  releaseIn(PACKAGES_REPO, "hexu-packages-v1.1.18", { [DMG]: image("1.1.18") }, { makeLatest: false });
+  apiReleasesByRepo.set(PACKAGES_REPO, null);
+  const done = await install();
+  assert.equal(done.status, 0, done.output);
+  assert.equal(done.version, "1.1.18");
+});
+
+test("keeps the app if the package does not match its checksum", async () => {
+  reset(true);
+  splitUi();
+  releaseIn(PACKAGES_REPO, "hexu-packages-v1.1.18", { [DMG]: image("1.1.18") }, { makeLatest: false });
+  files.set(`${PACKAGES_REPO}/releases/download/hexu-packages-v1.1.18/${DMG}`, Buffer.from("damaged"));
+  const done = await install();
+  assert.equal(done.status, 1);
+  assert.match(done.output, /Could not download hexu-ui-macos\.dmg/);
+  assert.equal(done.version, "old");
+  assert.equal(done.record, undefined);
+});
+
 test("installs into /Applications when writable and falls back to ~/Applications", async () => {
   reset();
   release("v1-1", { [HEXU]: hexu("v1-1"), [DMG]: image("one") });
@@ -495,7 +553,7 @@ test("falls back cleanly to /releases/latest when the releases API is unavailabl
   releaseIn(SERVER_REPO, "v0.23.0-hexu-12", { [LEGACY_PASEO]: "daemon" });
   releaseIn(UI_REPO, "v0.23.0-hexu-12", { [DMG]: image("0.23.0-hexu-12") });
   releaseIn(UI_REPO, "hexu-ui-v1.0.0", { [DMG]: image("1.0.0") }, { makeLatest: false });
-  for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
+  for (const repo of [CLI_REPO, UI_REPO, PACKAGES_REPO, SERVER_REPO]) {
     apiReleasesByRepo.set(repo, null); // Simulate GitHub API 404/unavailable.
   }
 

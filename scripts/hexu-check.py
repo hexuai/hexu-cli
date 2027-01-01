@@ -237,6 +237,24 @@ def check_install(hexu: str) -> None:
             # Updating again is a no-op when SHA-256 matches.
             up_again = run("update", "--only", "hexu-ui")
             assert up_again.returncode == 0 and json.loads(up_again.stdout)["hexu_ui_changed"] is False, up_again
+            # Newer AppImages are in the package releases of hexuai/hexu.
+            ui_latest = "hexu-ui-v1.2.3-5"
+            package = f"/hexuai/hexu/releases/download/hexu-packages-v1.2.3-5/{appimage_name}"
+            package_body = (UI + "# appimage-v5\n").encode()
+            files[package] = package_body + b"#"
+            files[f"{package}.sha256"] = f"{hashlib.sha256(package_body).hexdigest()}  {appimage_name}\n".encode()
+            damaged = run("update", "--only", "hexu-ui")
+            assert damaged.returncode != 0 and "checksum mismatch" in damaged.stderr, damaged
+            files[package] = package_body
+            up_package = run("update", "--only", "hexu-ui")
+            assert up_package.returncode == 0 and json.loads(up_package.stdout)["hexu_ui_changed"] is True, up_package
+            assert (opt / "current/hexu-ui.AppImage").read_bytes() == package_body
+            assert (opt / "current/.hexu-ui-tag").read_text(encoding="utf-8") == f"{ui_latest}\n"
+            # An older release does not replace it.
+            ui_latest = "hexu-ui-v1.2.3-4"
+            older = run("update", "--only", "hexu-ui")
+            assert older.returncode == 0 and json.loads(older.stdout)["hexu_ui_changed"] is False, older
+            assert (opt / "current/hexu-ui.AppImage").read_bytes() == package_body
         assert run("remove").returncode == 0
     server.shutdown()
 
