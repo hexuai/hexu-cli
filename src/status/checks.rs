@@ -95,6 +95,26 @@ fn json_file(path: &Path) -> Json {
         .unwrap_or_default()
 }
 
+fn connection_file(path: &Path, component: &str, out: &mut Vec<Finding>) -> Json {
+    let problem = match fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => return value,
+            Err(_) => "contains invalid JSON",
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Json::Null,
+        Err(_) => "could not be read",
+    };
+    out.push(Finding::new(
+        ERROR,
+        "hosts.file",
+        format!(
+            "{component} connection file {} {problem}. Keep a copy of this file and restore it from a known-good backup to recover saved connections.",
+            path.display()
+        ),
+    ));
+    Json::Null
+}
+
 fn query_value<'a>(url: &'a str, name: &str) -> Option<&'a str> {
     let (_, query) = url.split('#').next()?.split_once('?')?;
     query
@@ -857,8 +877,10 @@ pub(super) fn all(c: &Cli, p: &Paths, config: &Json, daemon: &Json) -> Vec<Findi
     let layout = Layout::new(&user);
     let installed = p.binary().is_some();
     let running = pid(daemon).is_some();
-    let saved = json_file(&p.home.join("hosts.json"));
-    let mut out = relay_hosts(&json_file(&hexu.join("ui/config.json")), &saved);
+    let mut out = Vec::new();
+    let saved = connection_file(&p.home.join("hosts.json"), "hexu-server", &mut out);
+    let ui = connection_file(&hexu.join("ui/config.json"), "hexu-ui", &mut out);
+    out.extend(relay_hosts(&ui, &saved));
     out.extend(remote_hosts(&saved));
     // A home that --home names is for tests, and the service is not about it.
     if c.get("home").is_none() {

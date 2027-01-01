@@ -19,6 +19,32 @@ fn put(path: &Path, text: &str) {
 }
 
 #[test]
+fn doctor_reports_truncated_connection_files_without_exposing_contents() {
+    let temp = tempfile::tempdir().unwrap();
+    for (name, component, valid) in [
+        ("hosts.json", "hexu-server", "[]"),
+        ("config.json", "hexu-ui", "{}"),
+    ] {
+        let path = temp.path().join(name);
+        let mut found = Vec::new();
+        assert_eq!(connection_file(&path, component, &mut found), Json::Null);
+        assert!(found.is_empty());
+
+        put(&path, r#"{"secret":"pairing-material"#);
+        assert_eq!(connection_file(&path, component, &mut found), Json::Null);
+        assert_eq!(ids(&found), [(ERROR, "hosts.file")]);
+        assert!(found[0].message.starts_with(component));
+        assert!(found[0].message.contains(name));
+        assert!(!found[0].message.contains("pairing-material"));
+
+        found.clear();
+        put(&path, valid);
+        assert_ne!(connection_file(&path, component, &mut found), Json::Null);
+        assert!(found.is_empty());
+    }
+}
+
+#[test]
 fn relay_hosts_need_a_key() {
     let bare = "wss://relay.example:443/ws?serverId=srv_a&role=client&v=2";
     let host = |id: &str, url: &str, relay: Json, is_relay: bool| {
