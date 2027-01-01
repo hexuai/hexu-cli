@@ -466,6 +466,23 @@ fn invalid_daemon_subprocess_output_points_to_doctor() {
         assert!(e["hint"].as_str().unwrap().contains("hexu doctor"));
     }
 }
+#[cfg(unix)]
+#[test]
+fn doctor_says_why_the_daemon_and_its_lock_cannot_be_read() {
+    let f = Fixture::new();
+    f.release("echo child-error >&2; exit 1");
+    let lock = f.put("test home/paseo.pid", "{");
+    let issues = f.data(&["doctor"])["issues"].to_string();
+    for expected in [
+        "could not read the daemon status: hexud daemon status failed",
+        "child-error",
+        "invalid daemon lock",
+        "delete that file, then run hexu start",
+    ] {
+        assert!(issues.contains(expected), "{expected}: {issues}");
+    }
+    assert_eq!(read(lock), "{");
+}
 #[test]
 fn config_round_trip_preserves_other_values() {
     let f = Fixture::new();

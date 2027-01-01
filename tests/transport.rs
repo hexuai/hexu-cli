@@ -438,6 +438,7 @@ fn corrupt_pid_lock_points_to_doctor_and_explicit_host_can_bypass_it() {
         let e = error_output(isolated(&tmp).args(["term", "list"]).output().unwrap(), 8);
         assert!(e["message"].as_str().unwrap().contains("paseo.pid"));
         assert!(e["hint"].as_str().unwrap().contains("hexu doctor"));
+        assert!(e["hint"].as_str().unwrap().contains("delete that file"));
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), raw);
     }
 
