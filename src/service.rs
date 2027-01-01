@@ -384,7 +384,7 @@ fn manage(p: &Paths, action: &str) -> Result {
         "install" => {
             p.required()?;
             if path.exists() {
-                return Err(error("conflict", "Paseo LaunchAgent already exists"));
+                return Err(error("conflict", "hexud LaunchAgent already exists"));
             }
             private(
                 &path,
@@ -437,7 +437,7 @@ fn manage(p: &Paths, action: &str) -> Result {
         "install" => {
             p.required()?;
             if !status(|| None).is_null() {
-                return Err(error("conflict", "Paseo task already exists"));
+                return Err(error("conflict", "hexud task already exists"));
             }
             execute(
                 "schtasks.exe",
@@ -534,7 +534,7 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
 
 fn status_text(j: &Json) -> String {
     if j.is_null() {
-        "no configured Paseo service".into()
+        "no configured hexud service".into()
     } else {
         let mut text = format!(
             "service: {} ({})\nrunning: {}\nboot: {}",

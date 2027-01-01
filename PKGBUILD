@@ -25,7 +25,7 @@ check() {
 }
 
 package_hexu() {
-  pkgdesc='Native Porffor-compiled Paseo CLI, daemon supervisor, and worker'
+  pkgdesc='Native Porffor-compiled hexud CLI, daemon supervisor, and worker'
   depends=('git')
   conflicts=('turbopaseo')
   replaces=('turbopaseo')
@@ -47,9 +47,9 @@ package_hexu() {
 }
 
 package_hexu-ui() {
-  pkgdesc='hexu native desktop UI for the Paseo daemon (fastframe + egui)'
+  pkgdesc='hexu native desktop UI for coding agents (fastframe + egui)'
   depends=('glibc' 'gcc-libs' 'libglvnd' 'wayland' 'libxkbcommon' 'libxcb' 'fontconfig' 'desktop-file-utils')
-  optdepends=('hexu: native local Paseo daemon')
+  optdepends=('hexu: native local daemon')
   conflicts=('tpui')
   replaces=('tpui')
 

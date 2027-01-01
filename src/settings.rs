@@ -281,7 +281,7 @@ fn set_remote(c: &Cli, p: &Paths, def: &Json, v: &str) -> Result {
         .output()
         .map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {
-                error("not_found", "Paseo is not installed").hint("run: hexu install")
+                error("not_found", "hexu-server is not installed").hint("run: hexu install")
             } else {
                 fail(&e.to_string())
             }
