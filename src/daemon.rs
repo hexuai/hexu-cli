@@ -603,22 +603,21 @@ pub fn occupied_address(endpoint: &str) -> Option<std::net::SocketAddr> {
         .then_some(address)
 }
 
-/// Reports an occupied port after the daemon failed to start.
-fn port_taken(e: Error, endpoint: &str) -> Error {
-    let Some(address) = occupied_address(endpoint) else {
-        return e;
-    };
+fn port_conflict(endpoint: &str) -> Option<Error> {
+    let address = occupied_address(endpoint)?;
     let unit = service::status(|| None);
     let hint = if unit["unit"] == "paseo.service" && unit["active"] == "active" {
         "the old Paseo service holds it. Move it to hexu with: hexu migrate --apply, or stop it with: systemctl --user stop paseo.service".to_owned()
     } else {
         "Stop the program using this port and run hexu start again, or change daemon.listen in the daemon home config.json. See hexu logs for startup details.".to_owned()
     };
-    error(
-        "daemon",
-        format!("hexu-server could not start because {address} is already used by another program."),
+    Some(
+        error(
+            "daemon",
+            format!("hexu-server could not start because {address} is already used by another program."),
+        )
+        .hint(hint),
     )
-    .hint(hint)
 }
 pub fn run(c: &Cli, p: &Paths) -> Result {
     let _lock = p.lock()?;
@@ -627,6 +626,12 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let target = observe(p)?;
     let endpoint = target["listen"].as_str().unwrap_or(&cfg.endpoint);
     c.note(format!("target: {} ({endpoint})", p.home.display()));
+    if c.command == "start"
+        && pid(&target).is_none()
+        && let Some(conflict) = port_conflict(endpoint)
+    {
+        return Err(conflict);
+    }
     if c.command != "start"
         && !c.has("force")
         && (target.yes("desktopManaged")
@@ -652,7 +657,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
             && pid(&target).is_none()
             && observe(p).is_ok_and(|now| pid(&now).is_none())
         {
-            port_taken(e, &cfg.endpoint)
+            port_conflict(&cfg.endpoint).unwrap_or(e)
         } else {
             e
         }
@@ -683,7 +688,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
 fn a_failed_start_names_a_taken_port() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = held.local_addr().unwrap().to_string();
-    let e = port_taken(error("daemon", "it ended"), &endpoint);
+    let e = port_conflict(&endpoint).unwrap();
     assert_eq!(
         e.message,
         format!("hexu-server could not start because {endpoint} is already used by another program.")
@@ -692,9 +697,9 @@ fn a_failed_start_names_a_taken_port() {
     drop(held);
     // A program that another test starts has the open files of this process for a moment.
     let end = Instant::now() + Duration::from_secs(5);
-    while port_taken(error("daemon", "it ended"), &endpoint).message != "it ended" {
+    while port_conflict(&endpoint).is_some() {
         assert!(Instant::now() < end, "{endpoint} is still taken");
         thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(port_taken(error("daemon", "it ended"), "/run/paseo.sock").message, "it ended");
+    assert!(port_conflict("/run/paseo.sock").is_none());
 }
