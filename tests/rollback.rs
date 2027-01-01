@@ -74,6 +74,13 @@ impl Drop for Fixture {
 impl Fixture {
     fn new() -> Self {
         let f = Self(tempfile::tempdir().unwrap());
+        let home = f.path("home");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(
+            home.join("config.json"),
+            json!({"daemon": {"listen": f.path("daemon.sock")}}).to_string(),
+        )
+        .unwrap();
         f.data(&["config", "set", "sandbox", "none"]);
         f
     }
