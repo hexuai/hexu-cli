@@ -388,11 +388,14 @@ pub fn xml(s: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
+/// As `Restart=on-failure` of the systemd unit: a daemon that was stopped stays stopped.
+#[cfg(any(target_os = "macos", test))]
+const KEEP_ALIVE: &str = "<dict><key>SuccessfulExit</key><false/></dict>";
 /// Keys of the LaunchAgent besides its name, program and environment.
 #[cfg(any(target_os = "macos", test))]
 const AGENT_SETTINGS: [(&str, &str); 4] = [
     ("RunAtLoad", "<true/>"),
-    ("KeepAlive", "<true/>"),
+    ("KeepAlive", KEEP_ALIVE),
     ("ThrottleInterval", "<integer>5</integer>"),
     ("ProcessType", "<string>Interactive</string>"),
 ];
@@ -439,11 +442,14 @@ fn agent(program: &Path, dir: &Path, user: &Path, bin: &Path) -> String {
     );
     complete_agent(&body, user, bin)
 }
-/// Adds the keys that `body`, a LaunchAgent of hexu, lacks. Those that are there stay.
+/// Adds the keys that `body`, a LaunchAgent of hexu, lacks. Those that are there stay, except the
+/// `KeepAlive` of hexu 1.1.12 and older, which also started a stopped daemon again.
 #[cfg(any(target_os = "macos", test))]
 pub fn complete_agent(body: &str, user: &Path, bin: &Path) -> String {
+    let key = "<key>KeepAlive</key>";
+    let body = body.replace(&format!("{key}<true/>"), &format!("{key}{KEEP_ALIVE}"));
     let Some((head, tail)) = body.rsplit_once("</dict>") else {
-        return body.into();
+        return body;
     };
     let environment = agent_environment(user, bin);
     let mut added = String::new();
@@ -750,7 +756,7 @@ mod tests {
             "<array><string>/Users/me &amp; co/.local/opt/hexu/current/hexu-server</string><string>daemon</string><string>run</string><string>--home</string><string>/Users/me &amp; co/.hexu/server/paseo</string></array>",
             "<key>EnvironmentVariables</key><dict><key>HOME</key><string>/Users/me &amp; co</string><key>PATH</key><string>/Users/me &amp; co/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>",
             "<key>RunAtLoad</key><true/>",
-            "<key>KeepAlive</key><true/>",
+            "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>",
             "<key>ThrottleInterval</key><integer>5</integer>",
             "<key>ProcessType</key><string>Interactive</string>",
         ] {
@@ -773,6 +779,10 @@ mod tests {
                 "<key>ThrottleInterval</key><integer>5</integer>\n<key>ProcessType</key><string>Interactive</string>\n</dict></plist>"
             )
         );
+        let restarts = old.replace("<key>KeepAlive</key><false/>", "<key>KeepAlive</key><true/>");
+        let fixed = complete_agent(&restarts, Path::new("/Users/me"), Path::new("/Users/me/.local/bin"));
+        let want = "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>";
+        assert_eq!(fixed, new.replace("<key>KeepAlive</key><false/>", want));
     }
 
     #[test]
