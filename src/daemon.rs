@@ -126,7 +126,7 @@ fn sandbox(p: &Paths) -> Result<Vec<String>> {
     #[cfg(not(target_os = "linux"))]
     {
         for (k, v) in saved.as_object().unwrap() {
-            if k.ends_with("-mount") && v != "none" {
+            if (k.ends_with("-mount") && v != "none") || (k == shadows::KEY && v != &json!([])) {
                 return Err(error("unsupported", format!("{k} needs Linux")));
             }
         }
