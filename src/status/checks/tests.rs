@@ -388,6 +388,26 @@ fn plugins_that_did_not_start_are_flagged() {
 }
 
 #[test]
+fn bundled_alias_loader_failure_points_to_reversible_upstream_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("plugins/alias");
+    put(&directory.join(plugins::MARK), r#"{"version":1,"id":"alias"}"#);
+    let mut alias = json!({"id": "alias", "path": directory, "enabled": true, "status": "failed",
+        "error": "Plugin entry points are missing: expected index.client.ts and/or index.server.ts"});
+    let finding = failed_plugins(&[alias.clone()]).remove(0);
+    assert_eq!(finding.id, "plugin.failed");
+    assert!(finding.message.contains("If you switched to upstream Paseo"));
+    assert!(finding.message.contains("restore-the-original-alias-plugin"));
+    assert!(finding.fix.is_none());
+
+    alias["path"] = json!(temp.path().join("custom/alias"));
+    assert!(!failed_plugins(&[alias.clone()])[0].message.contains("switched to upstream Paseo"));
+    alias["path"] = json!(directory);
+    alias["error"] = json!("compile error");
+    assert!(!failed_plugins(&[alias])[0].message.contains("switched to upstream Paseo"));
+}
+
+#[test]
 fn recent_crashes_are_counted_by_component() {
     let temp = tempfile::tempdir().unwrap();
     let (ui, own) = (temp.path().join("ui/crashes"), temp.path().join("crashes"));

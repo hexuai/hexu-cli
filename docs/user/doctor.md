@@ -28,4 +28,6 @@ hexu doctor --json | jq '.findings[] | select(.severity == "error")'
 | `plugin.duplicate`, `plugin.shadows_bundled` | A local copy runs beside or in place of a bundled plugin | Settings, Plugins |
 | `crash.recent` | A component crashed in the last 7 days | Settings, Bug reports |
 
+If Doctor reports missing Alias entry points after a switch to upstream Paseo, follow the [Alias loader recovery steps](https://github.com/hexuai/hexu/blob/main/docs/migration.md#restore-the-original-alias-plugin). The existing settings files stay in the shared daemon home.
+
 The report never holds relay keys or pairing links. `--home` leaves out the service and home checks. `issues` in the JSON output lists errors and warnings as plain text for older versions of hexu-ui.
