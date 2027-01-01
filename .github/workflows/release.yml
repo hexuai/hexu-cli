@@ -187,7 +187,7 @@ jobs:
     name: Publish hexu-cli GitHub release
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [hexu]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.HEXU_SORTIE_RUNNER == '1' && fromJSON('["self-hosted","Linux","X64","sortie"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: write
@@ -204,14 +204,18 @@ jobs:
         run: |
           LC_ALL=C sort -k2 -- *.sha256 > SHA256SUMS
           sha256sum --check SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --latest --generate-notes -- *
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber -- *
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --latest --generate-notes -- *
+          fi
 
   publish-macos:
     name: Add the macOS files to the hexu-cli release
     if: ${{ always() && needs.publish.result == 'success' }}
     needs: [publish, hexu-macos]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.HEXU_SORTIE_RUNNER == '1' && fromJSON('["self-hosted","Linux","X64","sortie"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: write
