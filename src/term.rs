@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use ws::{Frame, Session, now};
+use ws::{Frame, Host, Session, now};
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 const STORE: &str = "hexu-term-state.json";
 fn load(p: &Paths) -> Json {
@@ -9,8 +9,30 @@ fn load(p: &Paths) -> Json {
         .filter(|j| j["terminals"].is_object())
         .unwrap_or_else(|| json!({"version":1,"terminals":{}}))
 }
-fn update(p: &Paths, id: &str, entry: Json) {
-    let save = || -> Result {
+/// Records from before `serverId` was saved count only for the local daemon.
+fn owns(host: &Host, meta: &Json) -> bool {
+    match meta.s("serverId") {
+        "" => host.local,
+        id => id == host.server_id,
+    }
+}
+/// The saved terminals of one host, by terminal ID.
+fn saved(p: &Paths, host: &Host) -> Json {
+    load(p)["terminals"]
+        .as_object()
+        .into_iter()
+        .flat_map(|items| items.values())
+        .filter(|m| owns(host, m))
+        .map(|m| (m.s("id").to_owned(), m.clone()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+/// Saves `entry` for a terminal of `host`, or removes its record if `entry` is null.
+fn update(p: &Paths, host: &Host, id: &str, mut entry: Json) {
+    if host.server_id.is_empty() && !host.local {
+        return;
+    }
+    let mut save = || -> Result {
         let file = p.home.join(STORE);
         let _lock = Lock::acquire(&p.home.join(".hexu-term-state.lock"), &file)?;
         let mut store = load(p);
@@ -19,21 +41,29 @@ fn update(p: &Paths, id: &str, entry: Json) {
         }
         store["version"] = json!(1);
         let items = store["terminals"].as_object_mut().unwrap();
-        if entry.is_null() {
-            items.shift_remove(id);
-        } else {
-            items.insert(id.into(), entry);
+        items.retain(|_, m| m.s("id") != id || !owns(host, m));
+        if !entry.is_null() {
+            if !host.server_id.is_empty() {
+                entry["serverId"] = json!(host.server_id);
+            }
+            // Older releases look up local terminals by their plain ID.
+            let key = if host.local {
+                id.into()
+            } else {
+                format!("{}/{id}", host.server_id)
+            };
+            items.insert(key, entry.take());
         }
         if items.len() > 200 {
-            let mut ordered = items.values().collect::<Vec<_>>();
-            ordered.sort_by(|a, b| {
+            let mut ordered = items.iter().collect::<Vec<_>>();
+            ordered.sort_by(|(_, a), (_, b)| {
                 (b["status"] == "running", b.s("createdAt"))
                     .cmp(&(a["status"] == "running", a.s("createdAt")))
             });
             let dropped = ordered
                 .iter()
                 .skip(200)
-                .map(|m| m.s("id").to_owned())
+                .map(|(k, _)| (*k).clone())
                 .collect::<Vec<_>>();
             for k in dropped {
                 if let Some(j) = items.shift_remove(&k)
@@ -419,6 +449,7 @@ fn create(c: &Cli, p: &Paths, s: &mut Session) -> Result {
     if !s.remote {
         update(
             p,
+            &s.host,
             id,
             json!({
                 "id": id,
@@ -540,7 +571,7 @@ fn wait(
     if live || meta["finishedAt"].is_null() {
         meta["finishedAt"] = json!(now())
     }
-    update(p, id, meta);
+    update(p, &s.host, id, meta);
     let Some(code) = code else {
         // Reporting 0 here would tell scripts the command succeeded.
         return Err(error(
@@ -636,7 +667,7 @@ fn attach(c: &Cli, p: &Paths, s: &mut Session, j: &Json, mut meta: Json) -> Resu
     meta["status"] = json!("running");
     meta["exitCode"] = Json::Null;
     meta["finishedAt"] = Json::Null;
-    update(p, id, meta.clone());
+    update(p, &s.host, id, meta.clone());
     let (tx, rx) = std::sync::mpsc::sync_channel(64);
     thread::spawn(move || {
         let mut buf = [0; 8192];
@@ -722,7 +753,10 @@ fn attach(c: &Cli, p: &Paths, s: &mut Session, j: &Json, mut meta: Json) -> Resu
                     return Ok(None);
                 }
                 thread::sleep(Duration::from_millis(250));
-                if let Ok(next) = Session::connect(c, p, false) {
+                // Another host may have taken over the address.
+                if let Ok(next) = Session::connect(c, p, false)
+                    && next.host.server_id == s.host.server_id
+                {
                     *s = next;
                     reconnect = true;
                     c.note(format!("\r\nreattached to {name}"));
@@ -738,14 +772,14 @@ fn attach(c: &Cli, p: &Paths, s: &mut Session, j: &Json, mut meta: Json) -> Resu
         meta["exitCode"] = json!(code);
         meta["finishedAt"] = json!(now());
         meta["status"] = json!("exited");
-        update(p, id, meta);
+        update(p, &s.host, id, meta);
         if code.is_none() {
             c.note(format!("\r\n{name} ended; its exit code is unknown"));
         }
         return Ok(code.unwrap_or(0));
     }
     meta["detachedAt"] = json!(now());
-    update(p, id, meta);
+    update(p, &s.host, id, meta);
     result?;
     let _ = s.send(json!({"type":"unsubscribe_terminal_request","terminalId":id}));
     let _ = s.flush(500);
@@ -784,7 +818,7 @@ fn orphans(c: &Cli, p: &Paths, s: &mut Session, live: &[Json], store: &Json) -> 
         let killed = !dry && kill(s, id)?;
         if killed {
             count += 1;
-            update(p, id, Json::Null)
+            update(p, &s.host, id, Json::Null)
         }
         lines.push(format!(
             "{} {} [{reason}]",
@@ -852,7 +886,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result<i32> {
         error("daemon", "daemon returned an invalid terminal list")
             .hint("run hexu doctor on the daemon host")
     })?;
-    let store = &load(p)["terminals"];
+    let store = &saved(p, &s.host);
     if c.has("orphans") {
         orphans(c, p, &mut s, live, store)?;
         return Ok(0);
@@ -946,7 +980,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result<i32> {
                 meta["status"] = json!("killed");
                 meta["attachedPid"] = Json::Null;
                 meta["finishedAt"] = json!(now());
-                update(p, id, meta)
+                update(p, &s.host, id, meta)
             }
             c.emit(
                 json!({"id":id,"label":label,"killed":true}),
@@ -960,6 +994,76 @@ pub fn run(c: &Cli, p: &Paths) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn host(server_id: &str, local: bool) -> Host {
+        Host {
+            server_id: server_id.into(),
+            local,
+        }
+    }
+    fn paths(root: &Path) -> Paths {
+        Paths {
+            prefix: root.into(),
+            opt: root.join("opt"),
+            bin: root.join("bin"),
+            home: root.into(),
+        }
+    }
+    #[test]
+    fn hosts_sharing_a_terminal_id_keep_separate_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let (here, a, b) = (host("here", true), host("a", false), host("b", false));
+        files::save(
+            &p.home.join(STORE),
+            &json!({"version":1,"terminals":{"t":{"id":"t","label":"build","exitCode":0}}}),
+        )
+        .unwrap();
+        assert_eq!(saved(&p, &here)["t"]["exitCode"], 0);
+        assert_eq!(saved(&p, &a), json!({}));
+
+        update(&p, &a, "t", json!({"id":"t","label":"build","exitCode":1}));
+        assert_eq!(saved(&p, &here)["t"]["exitCode"], 0);
+        assert_eq!(saved(&p, &a)["t"]["exitCode"], 1);
+        assert_eq!(saved(&p, &b), json!({}));
+
+        update(&p, &here, "t", json!({"id":"t","label":"build","exitCode":2}));
+        let store = load(&p);
+        assert_eq!(store["terminals"].as_object().unwrap().len(), 2);
+        assert_eq!(store["terminals"]["t"]["serverId"], "here");
+        assert_eq!(store["terminals"]["a/t"]["serverId"], "a");
+
+        update(&p, &a, "t", Json::Null);
+        assert_eq!(saved(&p, &a), json!({}));
+        assert_eq!(saved(&p, &here)["t"]["exitCode"], 2);
+    }
+    #[test]
+    fn a_remote_host_without_an_identity_has_no_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        update(&p, &host("", false), "t", json!({"id":"t"}));
+        assert!(!p.home.join(STORE).exists());
+        update(&p, &host("", true), "t", json!({"id":"t"}));
+        assert_eq!(saved(&p, &host("", false)), json!({}));
+        assert_eq!(saved(&p, &host("", true))["t"]["id"], "t");
+    }
+    #[test]
+    fn pruning_drops_the_oldest_record_of_any_host() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(tmp.path());
+        let mut items = serde_json::Map::new();
+        for i in 0..199 {
+            let id = format!("t{i}");
+            items.insert(id.clone(), json!({"id":id,"createdAt":"2"}));
+        }
+        items.insert("a/t0".into(), json!({"id":"t0","serverId":"a","createdAt":"1"}));
+        files::save(&p.home.join(STORE), &json!({"version":1,"terminals":items})).unwrap();
+        update(&p, &host("here", true), "new", json!({"id":"new","createdAt":"3"}));
+        let store = load(&p);
+        let items = store["terminals"].as_object().unwrap();
+        assert_eq!(items.len(), 200);
+        assert!(items.contains_key("t0") && items.contains_key("new"));
+        assert!(!items.contains_key("a/t0"));
+    }
     #[test]
     fn tokens() {
         let a = ["hello", "world", "Enter", "C-c", "Esc"].map(String::from);

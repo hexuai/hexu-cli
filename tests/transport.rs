@@ -526,6 +526,21 @@ fn malformed_events_fail_instead_of_exiting_successfully() {
 }
 
 fn mutable_terminal(listener: TcpListener, terminals: Value) -> Socket {
+    terminal_host(listener, "test", terminals)
+}
+fn terminal_host(listener: TcpListener, server_id: &str, terminals: Value) -> Socket {
+    let mut ws = identified(listener, server_id);
+    let request = receive(&mut ws);
+    assert_eq!(request["message"]["type"], "list_terminals_request");
+    send(
+        &mut ws,
+        json!({"type":"list_terminals_response","payload":{
+            "requestId":request["message"]["requestId"],"terminals":terminals
+        }}),
+    );
+    ws
+}
+fn identified(listener: TcpListener, server_id: &str) -> Socket {
     let (stream, _) = listener.accept().unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -534,14 +549,7 @@ fn mutable_terminal(listener: TcpListener, terminals: Value) -> Socket {
     assert_eq!(receive(&mut ws)["type"], "hello");
     send(
         &mut ws,
-        json!({"type":"status","payload":{"status":"server_info"}}),
-    );
-    let request = receive(&mut ws);
-    send(
-        &mut ws,
-        json!({"type":"list_terminals_response","payload":{
-            "requestId":request["message"]["requestId"],"terminals":terminals
-        }}),
+        json!({"type":"status","payload":{"status":"server_info","serverId":server_id}}),
     );
     ws
 }
@@ -639,17 +647,13 @@ fn terminal_kill_requires_confirmation_and_reports_refused_orphan_kills() {
 #[test]
 fn term_wait_rejects_ambiguous_cached_labels() {
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("daemon");
-    std::fs::create_dir(&home).unwrap();
-    std::fs::write(
-        home.join("hexu-term-state.json"),
-        json!({"terminals":{
+    seed_terminal_state(
+        &tmp,
+        json!({
             "trm_a":{"id":"trm_a","label":"build","exitCode":0},
             "trm_b":{"id":"trm_b","label":"build","exitCode":1}
-        }})
-        .to_string(),
-    )
-    .unwrap();
+        }),
+    );
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = host(&l);
     let server = thread::spawn(move || {
@@ -867,9 +871,11 @@ fn headless_streams_new_and_resumed_turns() {
     }
 }
 
+/// Saved terminals in a daemon home whose own daemon is "test".
 fn seed_terminal_state(root: &TempDir, terminals: Value) -> std::path::PathBuf {
     let home = root.path().join("daemon");
     std::fs::create_dir(&home).unwrap();
+    std::fs::write(home.join("server-id"), "test\n").unwrap();
     let file = home.join("hexu-term-state.json");
     std::fs::write(&file, json!({"version":1,"terminals":terminals}).to_string()).unwrap();
     file
@@ -1004,4 +1010,159 @@ fn term_attach_does_not_treat_a_failed_stream_as_an_exit() {
     assert!(stderr.contains("hexu term attach t"), "{stderr}");
     let state: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     assert_eq!(state["terminals"]["t"]["status"], "running");
+}
+
+fn terminal_state(file: &std::path::Path) -> Value {
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
+// Every mock daemon here has a loopback address, as the end of an SSH tunnel does.
+#[test]
+fn term_wait_uses_only_saved_terminals_of_the_host_it_reached() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = seed_terminal_state(
+        &tmp,
+        json!({
+            "t":{"id":"t","label":"build","status":"exited","exitCode":0,"finishedAt":"x"},
+            "host-a/t":{"id":"t","label":"build","serverId":"host-a","status":"exited","exitCode":7,"finishedAt":"x"}
+        }),
+    );
+    let before = std::fs::read(&file).unwrap();
+    for (server_id, code) in [("host-b", 3), ("", 3), ("host-a", 7), ("test", 0)] {
+        for target in ["t", "build"] {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = host(&l);
+            let server = thread::spawn(move || terminal_host(l, server_id, json!([])));
+            let out = isolated(&tmp)
+                .args(["term", "wait", target, "--host", &url])
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            if code == 3 {
+                let e = error_output(out, 3);
+                assert!(
+                    e["message"].as_str().unwrap().contains("no terminal matches"),
+                    "{e}"
+                );
+                assert_eq!(std::fs::read(&file).unwrap(), before);
+            } else {
+                assert_eq!(out.status.code(), Some(code), "{out:?}");
+                let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(data["exit_code"], code);
+            }
+        }
+    }
+    let state = terminal_state(&file);
+    assert_eq!(state["terminals"]["t"]["serverId"], "test");
+    assert_eq!(state["terminals"]["t"]["exitCode"], 0);
+    assert_eq!(state["terminals"]["host-a/t"]["exitCode"], 7);
+}
+
+#[test]
+fn live_terminals_do_not_take_saved_data_of_another_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let local = json!({"id":"t","label":"build","status":"exited","exitCode":0});
+    let file = seed_terminal_state(&tmp, json!({"t":local}));
+    for action in ["list", "wait", "kill"] {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let mut ws = terminal_host(l, "host-b", json!([{"id":"t"}]));
+            match action {
+                "wait" => {
+                    for _ in 0..2 {
+                        receive(&mut ws);
+                    }
+                    send(
+                        &mut ws,
+                        json!({"type":"terminal_stream_exit","payload":{"terminalId":"t"}}),
+                    );
+                }
+                "kill" => {
+                    let request = receive(&mut ws);
+                    send(
+                        &mut ws,
+                        json!({"type":"kill_terminal_response","payload":{
+                            "requestId":request["message"]["requestId"],"success":true
+                        }}),
+                    );
+                }
+                _ => {}
+            }
+            ws
+        });
+        let mut cmd = isolated(&tmp);
+        cmd.args(["term", action]);
+        if action != "list" {
+            cmd.arg("t");
+        }
+        let out = cmd.args(["--host", &url]).output().unwrap();
+        server.join().unwrap();
+        match action {
+            "list" => {
+                let row = &json_output(out)["items"][0];
+                assert_eq!(row["label"], Value::Null);
+                assert_eq!(row["exit_code"], Value::Null);
+                assert_eq!(row["status"], "running");
+            }
+            "wait" => {
+                let e = error_output(out, 11);
+                assert!(
+                    e["message"].as_str().unwrap().contains("exit code is unknown"),
+                    "{e}"
+                );
+                let saved = &terminal_state(&file)["terminals"]["host-b/t"];
+                assert_eq!(saved["serverId"], "host-b");
+                assert_eq!(saved["exitCode"], Value::Null);
+            }
+            _ => {
+                assert_eq!(json_output(out)["killed"], true);
+                assert_eq!(
+                    terminal_state(&file)["terminals"]["host-b/t"]["status"],
+                    "killed"
+                );
+            }
+        }
+        assert_eq!(terminal_state(&file)["terminals"]["t"], local);
+    }
+}
+
+#[test]
+fn term_run_through_a_tunnel_does_not_use_local_paths() {
+    for (server_id, local) in [("host-b", false), ("test", true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = seed_terminal_state(&tmp, json!({}));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let mut ws = identified(l, server_id);
+            let request = receive(&mut ws)["message"].clone();
+            assert_eq!(request["type"], "create_terminal_request");
+            send(
+                &mut ws,
+                json!({"type":"create_terminal_response","payload":{
+                    "requestId":request["requestId"],"terminal":{"id":"t"}
+                }}),
+            );
+            request
+        });
+        let out = isolated(&tmp)
+            .args(["term", "run", "--workspace", "w", "--host", &url, "--", "echo", "hi"])
+            .output()
+            .unwrap();
+        let request = server.join().unwrap();
+        assert_eq!(json_output(out)["id"], "t");
+        let saved = &terminal_state(&file)["terminals"];
+        if local {
+            assert_ne!(request["cwd"], ".");
+            assert_ne!(request["command"], "echo");
+            assert_eq!(saved["t"]["serverId"], "test");
+            assert!(saved["t"]["exitFile"].is_string());
+        } else {
+            assert_eq!(request["cwd"], ".");
+            assert_eq!(request["command"], "echo");
+            assert_eq!(request["args"], json!(["hi"]));
+            assert_eq!(*saved, json!({}));
+        }
+    }
 }
