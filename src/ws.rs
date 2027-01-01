@@ -28,6 +28,10 @@ pub fn valid_lock(j: &Json) -> bool {
 pub fn lock(home: &Path) -> Option<Json> {
     read_lock(home).ok().flatten()
 }
+/// Why the daemon lock cannot be used. `hexud` does not start over such a file.
+pub fn lock_error(home: &Path) -> Option<Error> {
+    read_lock(home).err()
+}
 fn read_lock(home: &Path) -> Result<Option<Json>> {
     let path = home.join("paseo.pid");
     let hint = "run hexu doctor for this daemon home, then hexu start if it is stopped";
@@ -49,7 +53,9 @@ fn read_lock(home: &Path) -> Result<Option<Json>> {
         .ok()
         .filter(|j: &Json| daemon::pid(j).is_some() && j["startedAt"].is_string())
         .ok_or_else(|| {
-            error("parse", format!("invalid daemon lock {}", path.display())).hint(hint)
+            error("parse", format!("invalid daemon lock {}", path.display())).hint(
+                "run hexu doctor for this daemon home; if no daemon runs there, delete that file, then run hexu start",
+            )
         })?;
     if !valid_lock(&j) {
         return Ok(None);

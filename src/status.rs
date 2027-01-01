@@ -1042,7 +1042,7 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
     let bin = p.binary();
     let observed = if let Some(b) = &bin {
         let observed = daemon::observe(p)
-            .map_err(|_| issues.push("could not read the daemon status".into()))
+            .map_err(|e| issues.push(format!("could not read the daemon status: {}", e.message)))
             .ok();
         for name in ["hexud", "paseo"] {
             let target = p.target(name);
@@ -1075,6 +1075,13 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
         issues.push("Paseo is not installed".into());
         None
     };
+    if let Some(e) = ws::lock_error(&p.home) {
+        issues.push(if e.kind == "parse" {
+            format!("{}; if no daemon runs for this home, delete that file, then run hexu start", e.message)
+        } else {
+            e.message
+        });
+    }
     let d = observed.as_ref().map(basic);
     let j = observed.as_ref().unwrap_or(&Json::Null);
     let id = pid(j);
