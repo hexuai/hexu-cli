@@ -193,7 +193,10 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     while !STOP.load(Ordering::Relaxed) {
         let j = match s.next(Duration::from_millis(150)) {
             Ok(Frame::Json(j)) => j,
-            Ok(Frame::Closed) => break,
+            Ok(Frame::Closed) => {
+                c.note("the daemon closed the connection; run hexu events again to resume");
+                break;
+            }
             Err(e) => return Err(e),
             _ => continue,
         };

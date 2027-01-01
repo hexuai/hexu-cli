@@ -104,7 +104,9 @@ fn failed_requests_are_not_replayed() {
         .unwrap();
     server.join().unwrap();
     assert_eq!(out.status.code(), Some(11));
-    assert!(String::from_utf8(out.stderr).unwrap().contains("closed"));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("closed"), "{stderr}");
+    assert!(stderr.contains("hexu doctor"), "{stderr}");
 }
 fn subscriptions(ws: &mut Socket) {
     for _ in 0..4 {
@@ -718,6 +720,55 @@ fn term_kill_passes_workspace_filter_when_resolving_a_label() {
         .unwrap();
     server.join().unwrap();
     assert_eq!(json_output(out)["killed"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_failures_say_what_to_do() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    // Stands in for ssh: the probe finds a running daemon, and the forward fails.
+    let ssh = tmp.path().join("ssh");
+    std::fs::write(
+        &ssh,
+        r#"#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = -N ]; then
+    echo 'bind [127.0.0.1]:1: Address already in use' >&2
+    exit 255
+  fi
+done
+case "$*" in
+  *denied*) echo 'user@denied: Permission denied (publickey).' >&2; exit 255 ;;
+esac
+printf 'RUNNING=1\nPORT=6767\n'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        tmp.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    // A port that refuses connections, so that no tunnel is there to reuse.
+    let port = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port().to_string()
+    };
+    for (host, wanted) in [
+        ("box", format!("local port {port} is taken")),
+        ("denied", "check that ssh denied connects".into()),
+    ] {
+        let out = isolated(&tmp)
+            .env("PATH", &path)
+            .args(["ssh", host, "--port", &port])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(5), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(&wanted), "{stderr}");
+    }
 }
 
 #[test]
