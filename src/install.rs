@@ -233,8 +233,13 @@ impl Paths {
             }
         }
         #[cfg(windows)]
-        if let Err(err) = url_handlers::register(&target) {
-            warn(err);
+        {
+            if let Err(err) = url_handlers::register(&target) {
+                warn(err);
+            }
+            if let Err(err) = retarget_shortcuts(&self.opt, &target) {
+                warn(err.message);
+            }
         }
         Ok(changed)
     }
@@ -362,6 +367,30 @@ impl Paths {
         }
     }
 }
+/// Points the shortcuts to hexu-ui in an earlier release at `target`. Releases are folders of their own,
+/// and the one that the installer made its shortcut for is deleted some updates later.
+#[cfg(windows)]
+fn retarget_shortcuts(opt: &Path, target: &Path) -> Result {
+    let powershell = PathBuf::from(var("SystemRoot").unwrap_or("C:\\Windows".into()))
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut command = Command::new(powershell);
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(include_str!("retarget-shortcuts.ps1"))
+        .env("HEXU_OPT", opt)
+        .env("HEXU_UI_APP", target);
+    let out = files::run(&mut command, 30)?;
+    if !out.status.success() {
+        return Err(error(
+            "io",
+            format!(
+                "could not update the shortcuts of hexu-ui: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
+    }
+    Ok(())
+}
 /// Copies the desktop client of the release `from` to `to`.
 pub fn carry_ui(from: &Path, to: &Path) -> Result {
     let Some(exe) = ui_bin(from) else {
@@ -371,7 +400,7 @@ pub fn carry_ui(from: &Path, to: &Path) -> Result {
     let stage = tempfile::tempdir_in(to)?;
     let staged = stage.path().join(name);
     fs::copy(&exe, &staged)?;
-    files::replace(&staged, &to.join(name), false)?;
+    files::replace(&staged, &to.join(name))?;
     for file in [
         ".hexu-ui-tag",
         "hexu.desktop",

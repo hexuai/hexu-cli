@@ -198,7 +198,7 @@ pub fn restore(src: &Path, exe: &Path) -> Result {
     let stage = tempfile::tempdir_in(dir)?;
     let staged = stage.path().join("restored");
     fs::copy(src, &staged)?;
-    files::replace(&staged, exe, true)
+    files::replace(&staged, exe)
 }
 
 #[cfg(test)]

@@ -23,6 +23,12 @@ python3 scripts/hexu-check.py target/debug/hexu
 node --test scripts/install.test.ts
 ```
 
+CI runs `tests/windows_update.rs` on a Windows runner. Its tests replace running programs, hand a daemon over, and register URLs for the account, so set `HEXU_TEST_WINDOWS_SYSTEM=1` only on a throwaway machine:
+
+```sh
+cargo test --locked --bin hexu --test windows_update
+```
+
 ## Cross-compilation
 
 | Target | Command |

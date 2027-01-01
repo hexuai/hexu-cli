@@ -100,6 +100,28 @@ jobs:
         run: |
           cargo xwin test --locked --no-run --target x86_64-pc-windows-msvc
 
+  windows:
+    name: Test on Windows MSVC
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+      - uses: ./.github/actions/cargo-cache
+        with:
+          crate: hexu-cli-windows
+          lock-hash: ${{ hashFiles('Cargo.lock') }}
+      - name: Test updates of running programs
+        env:
+          # The runner is thrown away, so the tests may change its registry.
+          HEXU_TEST_WINDOWS_SYSTEM: '1'
+        run: cargo test --locked --bin hexu --test windows_update -- --nocapture
+
   check-macos:
     name: Cross-check macOS (${{ matrix.label }})
     runs-on: ${{ vars.HEXU_SORTIE_RUNNER == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","sortie"]') || 'ubuntu-24.04' }}
