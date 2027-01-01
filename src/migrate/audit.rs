@@ -623,7 +623,7 @@ impl Plan {
             )
         }
         #[cfg(unix)]
-        if let Ok(m) = dir.symlink_metadata() {
+        if let Ok(m) = dir.metadata() {
             use std::os::unix::fs::MetadataExt;
             if m.is_dir() && m.mode() & 0o077 != 0 {
                 self.finding(

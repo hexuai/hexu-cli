@@ -101,11 +101,12 @@ def check_install(hexu: str) -> None:
             **os.environ,
             "HOME": root,
             "XDG_CONFIG_HOME": root,
-            "HEXU_HOME": f"{root}/hexu",
             "HEXU_PREFIX": root,
             "PASEO_HOME": f"{root}/daemon",
             "HEXU_GITHUB": f"http://127.0.0.1:{server.server_port}",
         }
+        # It would go before PASEO_HOME.
+        env.pop("HEXU_HOME", None)
 
         def run(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
@@ -777,11 +778,12 @@ def main() -> None:
             "HOME": root,
             "USERPROFILE": root,
             "XDG_CONFIG_HOME": root,
-            "HEXU_HOME": f"{root}/hexu",
             "HEXU_PREFIX": root,
             "PASEO_HOME": str(Path(root) / "daemon home"),
             "HEXU_GITHUB": "http://127.0.0.1:9",
         }
+        # It would go before PASEO_HOME.
+        env.pop("HEXU_HOME", None)
         # Keep the isolated temp XDG_CONFIG_HOME from talking to a host user systemd session.
         env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         env.pop("XDG_RUNTIME_DIR", None)
@@ -1007,10 +1009,10 @@ def main() -> None:
             "workspace-cpu",
             "workspace-tasks",
         } <= cfg_names
-        (Path(root) / "hexu" / "config.json").write_text("{")
+        (Path(root) / ".hexu" / "config.json").write_text("{")
         fails("parse", "config")
-        assert sorted(os.listdir(Path(root) / "hexu")) == ["config.json", "config.json.lock"], "a draft stays"
-        (Path(root) / "hexu" / "config.json").write_text("{")
+        assert sorted(os.listdir(Path(root) / ".hexu")) == ["config.json", "config.json.lock"], "a draft stays"
+        (Path(root) / ".hexu" / "config.json").write_text("{")
         fails("parse", "config")
 
         if os.name == "posix":

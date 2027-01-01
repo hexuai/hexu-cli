@@ -27,6 +27,7 @@ mod paseo_home;
 
 use cli::Cli;
 use files::{Lock, private, read};
+use paseo_home::Layout;
 use serde_json::{Value as Json, json};
 use std::{
     env, fs,
@@ -179,9 +180,13 @@ impl Paths {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home().join(".local")),
         );
-        let dir = match arg.map(str::to_owned).or_else(|| var("PASEO_HOME")) {
-            Some(dir) => resolve(expand(&dir)),
-            None => paseo_home::linked(&home()),
+        let layout = Layout::new(&home());
+        let dir = match arg {
+            Some(dir) => layout.rebase(&resolve(expand(dir))),
+            None => match paseo_home::named(&home()) {
+                Some(dir) => layout.rebase(&dir),
+                None => layout.current(),
+            },
         };
         Self {
             opt: prefix.join("opt").join("hexu"),
@@ -205,24 +210,30 @@ impl Paths {
             .ok_or_else(|| error("not_found", "Paseo is not installed").hint("run: hexu install"))
     }
 }
-/// Links `~/.hexu/paseo` to the Paseo home, unless the command or `PASEO_HOME` names one.
+/// Makes `~/.hexu/server/paseo` and `~/.paseo` one folder, unless the command or `PASEO_HOME` names
+/// another home.
 fn share_home(c: &Cli) -> Result {
-    if c.get("home").is_some() || var("PASEO_HOME").is_some() {
+    if c.get("home").is_some() || paseo_home::named(&home()).is_some() {
         return Ok(());
     }
-    let link = paseo_home::bridge(&home());
-    match paseo_home::link(&home()) {
+    let layout = Layout::new(&home());
+    match layout.link() {
         Ok(true) => c.note(format!(
-            "linked {} to ~/.paseo, shared with upstream Paseo",
-            link.display()
+            "daemon home: {}, shared with {}",
+            layout.home.display(),
+            layout.upstream.display()
         )),
         Ok(false) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Err(error("not_found", e)
                 .hint("connect the drive, or delete the link to use ~/.paseo again"));
         }
-        // `~/.paseo` is used without the link too.
-        Err(e) => warn(format!("cannot create {}: {e}", link.display())),
+        // The existing home works without the other name too.
+        Err(e) => warn(format!(
+            "cannot link {} and {}: {e}",
+            layout.home.display(),
+            layout.upstream.display()
+        )),
     }
     Ok(())
 }
@@ -239,7 +250,8 @@ fn run(c: &Cli) -> Result<i32> {
     {
         Paths::new(c.get("home")).required()?;
     }
-    if matches!(c.command.as_str(), "install" | "start" | "restart")
+    if matches!(c.command.as_str(), "install" | "start" | "restart" | "plugins sync" | "plugin add")
+        || c.command == "update" && !c.has("check")
         || c.command == "service" && c.get("action") == Some("install")
         || c.command == "migrate" && (c.has("fix") || c.has("apply")) && !c.has("dry-run")
     {

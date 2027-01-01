@@ -9,7 +9,7 @@ Answer directly, verify claims against checkout docs or live command output when
 
 In a Hexu checkout, read the owning guide before answering:
 
-- `docs/guides/daemon.md`: `hexu` CLI, `hexud`, shared `~/.paseo` home, migration, updates, limits, SSH, local skills
+- `docs/guides/daemon.md`: `hexu` CLI, `hexud`, shared `~/.hexu/server/paseo` home, migration, updates, limits, SSH, local skills
 - `docs/guides/hexu-ui.md`: `hexu-ui`, connection, skills, Manager, settings
 - `docs/reference/backends.md`: daemon/UI compatibility, wire contracts
 
@@ -20,7 +20,7 @@ Elsewhere, or for upstream Paseo: `hexu schema`, `hexu --help`, and <https://pas
 Identify daemon and client before diagnosing versions, paths, providers, logs, updates, or connectivity. `hexu-ui` can connect to local `hexud`, Standard Paseo, and remote hosts at once.
 
 1. **Where the daemon runs**
-   - **`hexud`:** managed by `hexu` under `~/.local/opt/hexu/` (or `HEXU_PREFIX`), sharing `~/.paseo` through `~/.hexu/paseo`.
+   - **`hexud`:** managed by `hexu` under `~/.local/opt/hexu/` (or `HEXU_PREFIX`), home `~/.hexu/server/paseo`, one folder with `~/.paseo`.
    - **Standard Paseo / Paseo Bun:** installed separately (npm/bun or Paseo Desktop), running against `PASEO_HOME` (default `~/.paseo`).
    - **Remote / SSH / Docker:** daemon, home, provider CLIs, credentials, and workspaces live on that machine or container.
 2. **How the client reaches it:** local (`ws://127.0.0.1:6767/ws`), SSH tunnel (`hexu ssh`), relay, or direct LAN, VPN, or Tailscale.
@@ -50,15 +50,15 @@ Missing provider or `command not found`: run `paseo provider diagnostic <provide
 
 ## Logs and local files
 
-Defaults on the machine running the daemon or app (substitute status-reported `HEXU_HOME` and `PASEO_HOME`):
+Defaults on the machine running the daemon or app (substitute status-reported homes):
 
 - Hexu CLI config: `~/.hexu/config.json`
 - Hexu UI state and settings: `~/.hexu/ui/`
-- Shared daemon home link: `~/.hexu/paseo` -> `~/.paseo`
-- Daemon config: `~/.paseo/config.json`
-- Daemon log: `~/.paseo/daemon.log` (`hexu logs --lines 100`)
-- Agent records and timelines: `~/.paseo/paseo.db` (SQLite, open read-only)
-- Managed worktrees: `~/.paseo/worktrees/`
+- Daemon home: `~/.hexu/server/paseo`, one folder with `~/.paseo` (either may be the link)
+- Daemon config: `~/.hexu/server/paseo/config.json`
+- Daemon log: `~/.hexu/server/paseo/daemon.log` (`hexu logs --lines 100`)
+- Agent records and timelines: `~/.hexu/server/paseo/paseo.db` (SQLite, open read-only)
+- Managed worktrees: `~/.hexu/server/paseo/worktrees/`
 - Hexu releases: `~/.local/opt/hexu/` (or `$HEXU_PREFIX/opt/hexu/`)
 
 Read the narrowest useful log slice. Before sharing, redact credentials, pairing offers, tokens, passwords, and user codes.

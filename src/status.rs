@@ -957,11 +957,9 @@ fn format_status(
             out.push(cont(&s.dim(&short_path(Path::new(service.s("path"))))));
         }
     }
-    let bridge = paseo_home::bridge(&home());
-    let shared = if paseo_home::is_link(&bridge)
-        && paseo_home::same_path(&paseo_home::linked(&home()), &p.home)
-    {
-        format!(" {}", s.dim(&format!("(linked as {})", short_path(&bridge))))
+    let layout = Layout::new(&home());
+    let shared = if p.home == layout.home && layout.shared() {
+        format!(" {}", s.dim(&format!("(shared with {})", short_path(&layout.upstream))))
     } else {
         String::new()
     };

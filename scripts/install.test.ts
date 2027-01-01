@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -888,6 +888,8 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   assert.match(existingDone.output, /hexu plugins sync/);
 
   // Side-by-side hexu binaries installed cleanly.
+  const existingServer = join(existingHome, ".hexu", "server", "paseo");
+  assert.equal(readlinkSync(existingServer), join(existingHome, ".paseo"));
   assert.equal(existsSync(join(existingDone.prefix, "bin", "hexu")), true);
   assert.equal(existsSync(join(existingDone.prefix, "bin", "hexud")), true);
   if (realHost === "linux-x64") {
@@ -899,15 +901,19 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   const freshHome = mkdtempSync(join(root, "real-fresh-"));
   const freshDone = await runRealInstallSh(freshHome);
   assert.equal(freshDone.status, 0, freshDone.output);
-  assert.equal(readFileSync(join(freshHome, ".paseo", "plugins", "sortie", "index.server.ts"), "utf8"), "sortie-v1\n");
-  assert.equal(existsSync(join(freshHome, ".paseo", "plugins", ".hexu-seeded.json")), true);
-  assert.equal(existsSync(join(freshHome, ".paseo", "config.json")), true);
+  const freshServer = join(freshHome, ".hexu", "server", "paseo");
+  assert.equal(lstatSync(freshServer).isDirectory(), true);
+  assert.equal(readlinkSync(join(freshHome, ".paseo")), freshServer, "a later Paseo shares the home");
+  assert.equal(readFileSync(join(freshServer, "plugins", "sortie", "index.server.ts"), "utf8"), "sortie-v1\n");
+  assert.equal(existsSync(join(freshServer, "plugins", ".hexu-seeded.json")), true);
+  const freshConfig = JSON.parse(readFileSync(join(freshHome, ".paseo", "config.json"), "utf8"));
+  assert.equal(freshConfig.plugins.sortie.path, join(freshServer, "plugins", "sortie"));
 
   // 3. Already hexu-seeded home: subsequent release updates bundled plugins normally.
   releaseIn(SERVER_REPO, "hexu-server-v0.23.2-2", { [`hexu-server-${realHost}`]: makeMockServer("v2") });
   const updateDone = await runRealInstallSh(freshHome);
   assert.equal(updateDone.status, 0, updateDone.output);
-  assert.equal(readFileSync(join(freshHome, ".paseo", "plugins", "sortie", "index.server.ts"), "utf8"), "sortie-v2\n");
+  assert.equal(readFileSync(join(freshServer, "plugins", "sortie", "index.server.ts"), "utf8"), "sortie-v2\n");
 
   // 4. Independent split-repo releases with API enabled and legacy hexud fallback.
   reset(true);

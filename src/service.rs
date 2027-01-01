@@ -209,6 +209,16 @@ pub fn quote(s: &str) -> String {
         val
     }
 }
+/// The daemon home as units name it. `%h` keeps the default right for another user folder.
+#[cfg(any(target_os = "linux", test))]
+pub fn unit_home(dir: &Path) -> String {
+    for name in [".hexu/server/paseo", ".paseo"] {
+        if dir == home().join(name) {
+            return format!("%h/{name}");
+        }
+    }
+    quote(&dir.display().to_string())
+}
 #[cfg(target_os = "linux")]
 pub const UNIT_MARK: &str = "# Created by hexu";
 #[cfg(target_os = "linux")]
@@ -232,11 +242,7 @@ pub fn unit(p: &Paths) -> String {
     dirs.retain(|d| !d.contains([':', '\r', '\n', '"', '\'', '\\']));
     let path = dirs.join(":").replace('%', "%%");
     let exe = quote(&target(p));
-    let dir = if p.home == home().join(".paseo") {
-        "%h/.paseo".into()
-    } else {
-        quote(&p.home.display().to_string())
-    };
+    let dir = unit_home(&p.home);
     // Both daemons use one home and one port, so starting either unit ends the other first.
     format!(
         "{UNIT_MARK}\n[Unit]\nDescription=hexu daemon\nConflicts={PASEO_UNIT}\nAfter={PASEO_UNIT} network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nKillMode=process\nEnvironment=\"PATH={path}\"\nExecStart={exe} daemon run --home {dir}\nExecReload={exe} daemon restart --home {dir}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n"

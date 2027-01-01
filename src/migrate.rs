@@ -15,6 +15,7 @@ enum Fix {
     Plugins,
     AdoptPlugins,
     Copy(PathBuf),
+    MoveHome(Layout),
     #[cfg(unix)]
     Write(String),
     #[cfg(target_os = "linux")]
@@ -110,6 +111,11 @@ fn copy_backup(path: &Path, backup: &Path, metadata: &fs::Metadata) -> Result {
     Ok(())
 }
 
+/// Whether a daemon runs in the selected home.
+fn in_use(p: &Paths) -> bool {
+    ws::lock(&p.home).is_some() || daemon::observe(p).is_ok_and(|j| daemon::pid(&j).is_some())
+}
+
 impl Action {
     fn with_backup(&self, replace: impl FnOnce() -> Result) -> Result {
         let path = &self.path;
@@ -167,9 +173,7 @@ impl Action {
             return Err(error("conflict", "path changed during inspection"));
         }
         if self.spec.s("id").starts_with("daemon.remove_stale_") {
-            if ws::lock(&p.home).is_some()
-                || daemon::observe(p).is_ok_and(|j| daemon::pid(&j).is_some())
-            {
+            if in_use(p) {
                 return Err(error("conflict", "daemon started during migration"));
             }
             #[cfg(unix)]
@@ -211,6 +215,12 @@ impl Action {
                 #[cfg(unix)]
                 Fix::Permissions => Ok(files::mode(path, 0o700)?),
                 Fix::AdoptPlugins => plugins::adopt_turbopaseo(&p.home),
+                Fix::MoveHome(layout) => {
+                    if in_use(p) {
+                        return Err(error("conflict", "the daemon started during migration"));
+                    }
+                    Ok(layout.relocate()?)
+                }
                 Fix::Copy(from) => private(path, fs::read(from)?),
                 Fix::Plugins => {
                     let result =
@@ -411,6 +421,70 @@ impl Plan {
             fix,
             original: path.symlink_metadata().ok(),
         });
+    }
+    /// Where the data of the default home is, and whether upstream Paseo sees the same.
+    fn home(&mut self, c: &Cli, p: &Paths) -> Result {
+        let layout = Layout::new(&home());
+        let default = p.home == layout.current();
+        let moving = c.has("move-home");
+        if moving && !default {
+            return Err(usage("--move-home moves only the default daemon home"));
+        }
+        if default && layout.split() {
+            self.finding(
+                "home.split",
+                "warning",
+                &layout.upstream,
+                "paseo-home",
+                "hexu and upstream Paseo have separate homes",
+                format!(
+                    "hexu uses {}, and Paseo uses {}. Each shows only its own sessions.",
+                    layout.home.display(),
+                    layout.upstream.display()
+                ),
+                "",
+            );
+            return Ok(());
+        }
+        // Before the first fix there is no link yet.
+        let unlinked = default && p.home == layout.upstream && !p.home.is_symlink();
+        if !(default && layout.movable() || unlinked && p.home.is_dir()) {
+            return Ok(());
+        }
+        let running = moving && in_use(p);
+        self.finding(
+            "home.paseo_location",
+            "info",
+            &layout.upstream,
+            "paseo-home",
+            format!(
+                "{} {} {}",
+                layout.home.display(),
+                if unlinked { "will link to" } else { "links to" },
+                layout.upstream.display()
+            ),
+            if running {
+                "The folder moves only while no daemon uses it."
+            } else {
+                "hexu and upstream Paseo share this folder, which can stay where it is. To move it, stop the daemon and run: hexu migrate --move-home --fix"
+            },
+            if running { "hexu stop" } else { "" },
+        );
+        if moving && !running {
+            self.fix(
+                "home.move",
+                "move_home",
+                &layout.upstream,
+                format!(
+                    "Move {} to {} and leave a link",
+                    layout.upstream.display(),
+                    layout.home.display()
+                ),
+                false,
+                Fix::MoveHome(Layout::new(&home())),
+            )
+        }
+        Ok(())
     }
     fn desktop(&mut self, p: &Paths) {
         if cfg!(windows) {
@@ -756,6 +830,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     }
     let mut plan = Plan::default();
     plan.environment(p);
+    plan.home(c, p)?;
     plan.adopt_turbopaseo(p);
     plan.links(p);
     plan.desktop(p);
@@ -825,6 +900,17 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
             safe
         }
     };
+    // Without --fix, the confirmed fixes may name a home that does not exist yet.
+    if !fix && plan.actions.iter().any(allowed) {
+        share_home(c)?;
+        let layout = Layout::new(&home());
+        if p.home == layout.upstream && c.get("home").is_none() && !layout.shared() {
+            return Err(error(
+                "io",
+                format!("cannot link {} to {}", layout.home.display(), p.home.display()),
+            ));
+        }
+    }
     let _lock = plan
         .actions
         .iter()

@@ -1,9 +1,10 @@
-//! The state folder of hexu and its link to the Paseo home, for hexu and hexu-ui.
+//! The state folder of hexu and the Paseo home in it, shared with upstream Paseo.
 //!
-//! `~/.hexu/paseo` links to `~/.paseo`, so hexu and upstream Paseo use the same sessions and
-//! workspaces. It is one link to the whole folder: Paseo replaces files by renaming over them, which
-//! would turn a link to a single file into a copy, and SQLite needs its log beside the database. The
-//! shared `paseo.pid` also keeps two daemons from opening one database.
+//! `~/.hexu/server/paseo` and `~/.paseo` are one folder under two names, so `hexu-server` and
+//! upstream Paseo can take turns on the same sessions and workspaces. Whichever exists first is the
+//! folder and the other links to it. It is one link to the whole folder: Paseo replaces files by
+//! renaming over them, which would turn a link to a single file into a copy, and SQLite needs its log
+//! beside the database. The shared `paseo.pid` also keeps two daemons from opening one database.
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -28,20 +29,20 @@ fn absolute(path: &Path, base: &Path) -> PathBuf {
     out
 }
 
-/// `HEXU_HOME`, or `.hexu` in the folder of the user.
-pub fn hexu_home(user: &Path) -> PathBuf {
-    let Some(dir) = setting("HEXU_HOME").map(PathBuf::from) else {
-        return user.join(".hexu");
-    };
+/// A path from a setting, where `~` is the folder of the user.
+fn expand(dir: &Path, user: &Path) -> PathBuf {
     match dir.strip_prefix("~") {
         Ok(tail) => user.join(tail),
-        Err(_) => absolute(&dir, &env::current_dir().unwrap_or_default()),
+        Err(_) => absolute(dir, &env::current_dir().unwrap_or_default()),
     }
 }
 
-/// The link to the Paseo home.
-pub fn bridge(user: &Path) -> PathBuf {
-    hexu_home(user).join("paseo")
+/// `HEXU_HOME`, or `.hexu` in the folder of the user.
+pub fn hexu_home(user: &Path) -> PathBuf {
+    match setting("HEXU_HOME") {
+        Some(dir) => expand(Path::new(&dir), user),
+        None => user.join(".hexu"),
+    }
 }
 
 /// Returns whether `path` is a symlink or (on Windows) an NTFS directory junction.
@@ -117,50 +118,217 @@ pub fn read_link_target(link: &Path) -> io::Result<PathBuf> {
     fs::read_link(link).map(|target| strip_verbatim_prefix(&target))
 }
 
-/// The Paseo home when neither `--home` nor `PASEO_HOME` names one: where the link leads, or
-/// `~/.paseo`. A real folder in place of the link is a home of its own.
-///
-/// Follows one link only. Paseo stores paths below its home, which must not change if `~/.paseo` is
-/// a link too.
-pub fn linked(user: &Path) -> PathBuf {
-    let link = bridge(user);
-    match read_link_target(&link) {
-        Ok(target) => absolute(&target, link.parent().unwrap_or(user)),
-        Err(_) if link.is_dir() => link,
-        Err(_) => user.join(".paseo"),
+fn exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// Whether both paths lead to one existing folder.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
     }
 }
 
-/// Creates the link, and `~/.paseo` if it is missing. Returns whether the link is new.
-///
-/// Fails with `NotFound` if an existing link leads to a folder that is gone, such as one on a drive
-/// that is not connected: starting a daemon there would begin an empty home.
-pub fn link(user: &Path) -> io::Result<bool> {
-    let link = bridge(user);
-    let shared = user.join(".paseo");
-    let existing = link.symlink_metadata().is_ok();
-    let target = if existing { linked(user) } else { shared.clone() };
-    if same_path(&target, &shared) {
-        private_dir(&shared)?;
+/// Where a link leads, one step only.
+fn target(link: &Path) -> Option<PathBuf> {
+    let target = read_link_target(link).ok()?;
+    Some(absolute(&target, link.parent()?))
+}
+
+/// The home that `PASEO_HOME` names. `HEXU_HOME` goes first. None if it names the default home, as
+/// for an agent of either daemon, which inherits the variable.
+pub fn named(user: &Path) -> Option<PathBuf> {
+    if setting("HEXU_HOME").is_some() {
+        return None;
     }
-    if existing {
-        return if link.is_dir() {
-            Ok(false)
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                match read_link_target(&link) {
-                    Ok(_) => format!("{} leads to {}, which is not a folder", link.display(), target.display()),
-                    Err(_) => format!("{} is not a folder or a link to one", link.display()),
-                },
-            ))
+    let dir = expand(Path::new(&setting("PASEO_HOME")?), user);
+    (!Layout::new(user).is_default(&dir)).then_some(dir)
+}
+
+/// The names of the Paseo home.
+pub struct Layout {
+    /// `~/.hexu/server/paseo`, the name that hexu uses and shows.
+    pub home: PathBuf,
+    /// `~/.paseo`, the name that upstream Paseo uses.
+    pub upstream: PathBuf,
+    /// `~/.hexu/paseo`, the link of hexu 1.1.10 and older. hexu-ui still follows it.
+    legacy: PathBuf,
+}
+
+impl Layout {
+    pub fn new(user: &Path) -> Self {
+        let layout = Self::at(&hexu_home(user), user.join(".paseo"));
+        // With both variables set, `PASEO_HOME` is where upstream Paseo keeps its data.
+        match (setting("HEXU_HOME"), setting("PASEO_HOME")) {
+            (Some(_), Some(dir)) => {
+                let dir = expand(Path::new(&dir), user);
+                if dir.starts_with(&layout.home) || layout.home.starts_with(&dir) {
+                    layout
+                } else {
+                    Self { upstream: dir, ..layout }
+                }
+            }
+            _ => layout,
+        }
+    }
+
+    fn at(hexu: &Path, upstream: PathBuf) -> Self {
+        Self {
+            home: hexu.join("server").join("paseo"),
+            upstream,
+            legacy: hexu.join("paseo"),
+        }
+    }
+
+    fn is_default(&self, dir: &Path) -> bool {
+        let current = self.current();
+        same_path(dir, &self.home)
+            || same_path(dir, &self.upstream)
+                && (same_path(&current, dir) || same_dir(&current, dir))
+    }
+
+    /// The folder with data from before `home` existed.
+    fn existing(&self) -> Option<PathBuf> {
+        let dir = match target(&self.legacy) {
+            Some(dir) => dir,
+            None if self.legacy.is_dir() => self.legacy.clone(),
+            None => self.upstream.clone(),
         };
+        let gone = same_path(&dir, &self.upstream)
+            && (!exists(&dir) || target(&dir).is_some_and(|to| same_path(&to, &self.home)));
+        (!gone && !same_path(&dir, &self.home)).then_some(dir)
     }
-    private_dir(&hexu_home(user))?;
-    match link_dir(&shared, &link) {
-        // Another hexu was faster.
-        Err(_) if link.is_dir() => Ok(false),
-        done => done.map(|()| true),
+
+    /// The home to use now. Changes nothing.
+    pub fn current(&self) -> PathBuf {
+        if exists(&self.home) {
+            return self.home.clone();
+        }
+        self.existing().unwrap_or_else(|| self.home.clone())
+    }
+
+    /// Makes `home` and `upstream` one folder. Returns whether `home` is new.
+    ///
+    /// Two folders that both hold data stay as they are, see `split`. Fails with `NotFound` if a link
+    /// leads to a folder that is gone, such as one on a drive that is not connected: starting a daemon
+    /// there would begin an empty home.
+    pub fn link(&self) -> io::Result<bool> {
+        let new = !exists(&self.home);
+        if new {
+            match self.existing() {
+                Some(dir) if dir.is_dir() => {
+                    private_dir(self.home.parent().unwrap_or(&self.home))?;
+                    link_once(&dir, &self.home)?;
+                }
+                Some(dir) => return Err(missing(&self.home, &dir)),
+                None => private_dir(&self.home)?,
+            }
+        } else if !self.home.is_dir() {
+            match target(&self.home) {
+                Some(dir) if same_path(&dir, &self.upstream) && !exists(&dir) => private_dir(&dir)?,
+                Some(dir) => return Err(missing(&self.home, &dir)),
+                None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("{} is not a folder or a link to one", self.home.display()),
+                    ));
+                }
+            }
+        }
+        if !exists(&self.upstream) {
+            private_dir(self.upstream.parent().unwrap_or(&self.upstream))?;
+            link_once(&self.home, &self.upstream)?;
+        }
+        Ok(new)
+    }
+
+    /// Whether `home` and `upstream` are one folder.
+    pub fn shared(&self) -> bool {
+        same_dir(&self.home, &self.upstream)
+    }
+
+    /// Whether `home` and `upstream` are two folders, so the daemons see different sessions.
+    pub fn split(&self) -> bool {
+        self.home.is_dir() && self.upstream.is_dir() && !self.shared()
+    }
+
+    /// `path` below `home` if it uses another name of that folder. Other links stay as they are.
+    pub fn rebase(&self, path: &Path) -> PathBuf {
+        for name in [&self.upstream, &self.legacy] {
+            if let Ok(rest) = path.strip_prefix(name)
+                && same_dir(name, &self.home)
+            {
+                // An empty `rest` would add a separator.
+                return if rest.as_os_str().is_empty() {
+                    self.home.clone()
+                } else {
+                    self.home.join(rest)
+                };
+            }
+        }
+        path.to_path_buf()
+    }
+
+    /// The other names of the folder that is the home now.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn aliases(&self) -> Vec<PathBuf> {
+        let current = self.current();
+        [&self.upstream, &self.legacy]
+            .into_iter()
+            .filter(|name| same_dir(name, &current))
+            .cloned()
+            .collect()
+    }
+
+    /// Whether the folder itself is at `upstream`, and `home` links to it.
+    pub fn movable(&self) -> bool {
+        is_link(&self.home) && !is_link(&self.upstream) && self.shared()
+    }
+
+    /// Moves the folder from `upstream` to `home` and leaves a link. No daemon may use it. If this is
+    /// interrupted, `link` completes it.
+    pub fn relocate(&self) -> io::Result<()> {
+        if !self.movable() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a folder that can move", self.upstream.display()),
+            ));
+        }
+        unlink_dir(&self.home)?;
+        let moved = fs::rename(&self.upstream, &self.home).and_then(|()| {
+            link_dir(&self.home, &self.upstream).inspect_err(|_| {
+                let _ = fs::rename(&self.home, &self.upstream);
+            })
+        });
+        if moved.is_err() && !exists(&self.home) {
+            let _ = link_dir(&self.upstream, &self.home);
+        }
+        moved
+    }
+}
+
+fn missing(link: &Path, dir: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{} leads to {}, which is not a folder", link.display(), dir.display()),
+    )
+}
+
+/// Creates a link unless another hexu was faster.
+fn link_once(target: &Path, link: &Path) -> io::Result<()> {
+    match link_dir(target, link) {
+        Err(_) if link.is_dir() => Ok(()),
+        done => done,
+    }
+}
+
+/// Removes a link to a folder, not the folder.
+fn unlink_dir(link: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        fs::remove_dir(link)
+    } else {
+        fs::remove_file(link)
     }
 }
 
@@ -421,59 +589,162 @@ mod tests {
         dir
     }
 
-    // `HEXU_HOME` is unset here: changing it would race with other tests of the process.
-    #[test]
-    fn the_link_shares_the_paseo_home_both_ways() {
-        let user = user("share");
-        assert_eq!(linked(&user), user.join(".paseo"), "without a link");
-        assert!(link(&user).unwrap());
-        assert!(!link(&user).unwrap(), "a second call changes nothing");
-        assert_eq!(linked(&user), user.join(".paseo"));
-        fs::write(user.join(".paseo/paseo.db"), "from paseo").unwrap();
-        assert_eq!(fs::read_to_string(bridge(&user).join("paseo.db")).unwrap(), "from paseo");
-        // As Paseo writes its files: replaced by a rename, through either path.
-        fs::write(bridge(&user).join("new"), "from hexu").unwrap();
-        fs::rename(bridge(&user).join("new"), bridge(&user).join("paseo.db")).unwrap();
-        assert_eq!(fs::read_to_string(user.join(".paseo/paseo.db")).unwrap(), "from hexu");
-        assert!(fs::read_link(bridge(&user)).is_ok());
-        fs::remove_dir_all(user).unwrap();
+    // Without the variables: in an agent's shell `PASEO_HOME` is the home of a live daemon.
+    fn layout(user: &Path) -> Layout {
+        Layout::at(&user.join(".hexu"), user.join(".paseo"))
     }
 
-    #[test]
-    fn a_folder_in_place_of_the_link_is_a_home_of_its_own() {
-        let user = user("own");
-        fs::create_dir_all(bridge(&user)).unwrap();
-        assert!(!link(&user).unwrap());
-        assert_eq!(linked(&user), bridge(&user));
-        assert!(!user.join(".paseo").exists());
-        fs::remove_dir_all(user).unwrap();
-    }
+    const FILES: [&str; 5] = [
+        "paseo.db",
+        "config.json",
+        "daemon-keypair.json",
+        "hosts.json",
+        "plugins/demo/index.server.ts",
+    ];
 
-    #[cfg(unix)]
-    #[test]
-    fn a_link_elsewhere_is_followed_once_and_must_lead_somewhere() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-        let user = user("elsewhere");
-        fs::create_dir_all(user.join("drive/real")).unwrap();
-        fs::create_dir_all(hexu_home(&user)).unwrap();
-        // `~/.paseo` is a link itself: the paths stay below `~/.paseo`.
-        symlink(user.join("drive/real"), user.join(".paseo")).unwrap();
-        symlink("../.paseo", bridge(&user)).unwrap();
-        assert_eq!(linked(&user), user.join(".paseo"));
-        assert!(!link(&user).unwrap());
-        fs::remove_file(bridge(&user)).unwrap();
-        symlink(user.join("drive/gone"), bridge(&user)).unwrap();
-        assert_eq!(linked(&user), user.join("drive/gone"));
-        assert_eq!(link(&user).unwrap_err().kind(), io::ErrorKind::NotFound);
-        assert!(!user.join("drive/gone").exists(), "no empty home on a missing drive");
-        // A link to a `~/.paseo` that was deleted starts it again.
-        for path in [bridge(&user), user.join(".paseo")] {
-            fs::remove_file(path).unwrap();
+    fn write_all(home: &Path, text: &str) {
+        fs::create_dir_all(home.join("plugins/demo")).unwrap();
+        for name in FILES {
+            // As Paseo writes its files: replaced by a rename.
+            fs::write(home.join("next"), text).unwrap();
+            fs::rename(home.join("next"), home.join(name)).unwrap();
         }
-        symlink(user.join(".paseo"), bridge(&user)).unwrap();
-        assert!(!link(&user).unwrap());
-        let mode = user.join(".paseo").metadata().unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o700);
+    }
+
+    fn assert_all(home: &Path, text: &str) {
+        for name in FILES {
+            assert_eq!(fs::read_to_string(home.join(name)).unwrap(), text, "{name}");
+        }
+    }
+
+    /// Both daemons write in turn, each through the home it is started with.
+    fn take_turns(layout: &Layout) {
+        for turn in ["hexu-server", "paseo", "hexu-server again"] {
+            let (writer, reader) = if turn == "paseo" {
+                (&layout.upstream, &layout.home)
+            } else {
+                (&layout.home, &layout.upstream)
+            };
+            write_all(writer, turn);
+            assert_all(reader, turn);
+            assert!(!layout.link().unwrap(), "a later start changes nothing");
+        }
+        assert!(layout.shared() && !layout.split());
+    }
+
+    #[test]
+    fn a_fresh_home_is_shared_with_a_later_paseo() {
+        let user = user("fresh");
+        let layout = layout(&user);
+        assert_eq!(layout.current(), user.join(".hexu/server/paseo"));
+        assert!(!user.join(".hexu").exists(), "reading creates nothing");
+        assert!(layout.link().unwrap());
+        assert!(!is_link(&layout.home) && is_link(&layout.upstream));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&layout.home, &user.join(".hexu/server"), &user.join(".hexu")] {
+                assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+            }
+        }
+        take_turns(&layout);
+        assert!(!layout.movable());
+        fs::remove_dir_all(user).unwrap();
+    }
+
+    #[test]
+    fn an_existing_paseo_home_stays_and_can_move_later() {
+        let user = user("existing");
+        let layout = layout(&user);
+        write_all(&layout.upstream, "sessions");
+        assert_eq!(layout.current(), layout.upstream, "not linked yet");
+        assert!(layout.link().unwrap());
+        assert!(is_link(&layout.home) && !is_link(&layout.upstream));
+        assert_eq!(layout.current(), layout.home, "the link is not followed");
+        assert_all(&layout.home, "sessions");
+        let plugin = Path::new("plugins/demo");
+        assert_eq!(layout.rebase(&layout.upstream), layout.home);
+        assert_eq!(layout.rebase(&layout.upstream.join(plugin)), layout.home.join(plugin));
+        assert_eq!(layout.rebase(&user.join("other")), user.join("other"));
+        take_turns(&layout);
+
+        assert!(layout.movable());
+        write_all(&layout.home, "sessions");
+        layout.relocate().unwrap();
+        assert!(!is_link(&layout.home) && is_link(&layout.upstream));
+        assert_all(&layout.home, "sessions");
+        assert!(layout.relocate().is_err(), "only once");
+        take_turns(&layout);
+        fs::remove_dir_all(user).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_move_is_completed() {
+        let user = user("interrupted");
+        let layout = layout(&user);
+        // `relocate` stopped before it left a link.
+        write_all(&layout.home, "sessions");
+        assert!(!layout.link().unwrap());
+        assert_all(&layout.upstream, "sessions");
+        fs::remove_dir_all(user).unwrap();
+    }
+
+    #[test]
+    fn the_link_of_an_older_hexu_keeps_its_home() {
+        let user = user("legacy");
+        let layout = layout(&user);
+        fs::create_dir_all(user.join(".hexu")).unwrap();
+        write_all(&user.join("drive"), "sessions");
+        link_dir(&user.join("drive"), &layout.legacy).unwrap();
+        assert_eq!(layout.current(), user.join("drive"));
+        assert!(layout.link().unwrap());
+        assert_eq!(target(&layout.home).unwrap(), user.join("drive"));
+        assert!(is_link(&layout.legacy), "hexu-ui follows it");
+        assert_eq!(layout.rebase(&layout.legacy.join("plugins")), layout.home.join("plugins"));
+        take_turns(&layout);
+        fs::remove_dir_all(&user).unwrap();
+
+        // A folder in place of the link was a home of its own.
+        fs::create_dir_all(&layout.legacy).unwrap();
+        write_all(&layout.upstream, "of paseo");
+        assert!(layout.link().unwrap());
+        write_all(&layout.home, "of hexu");
+        assert_all(&layout.legacy, "of hexu");
+        assert_all(&layout.upstream, "of paseo");
+        assert!(layout.split());
+        assert_eq!(layout.rebase(&layout.upstream), layout.upstream);
+        fs::remove_dir_all(user).unwrap();
+    }
+
+    #[test]
+    fn a_link_must_lead_somewhere() {
+        let user = user("gone");
+        let layout = layout(&user);
+        fs::create_dir_all(user.join(".hexu/server")).unwrap();
+        fs::create_dir(user.join("drive")).unwrap();
+        link_dir(&user.join("drive"), &layout.legacy).unwrap();
+        fs::remove_dir(user.join("drive")).unwrap();
+        assert_eq!(layout.link().unwrap_err().kind(), io::ErrorKind::NotFound);
+        unlink_dir(&layout.legacy).unwrap();
+        fs::create_dir(user.join("drive")).unwrap();
+        link_dir(&user.join("drive"), &layout.home).unwrap();
+        fs::remove_dir(user.join("drive")).unwrap();
+        assert_eq!(layout.link().unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert!(!user.join("drive").exists(), "no empty home on a missing drive");
+
+        // A `~/.paseo` that was deleted starts again, whichever name was the folder.
+        unlink_dir(&layout.home).unwrap();
+        fs::create_dir(&layout.upstream).unwrap();
+        assert!(layout.link().unwrap());
+        fs::remove_dir(&layout.upstream).unwrap();
+        assert!(!layout.link().unwrap());
+        take_turns(&layout);
+        unlink_dir(&layout.home).unwrap();
+        fs::remove_dir_all(&layout.upstream).unwrap();
+        assert!(layout.link().unwrap());
+        fs::remove_dir_all(&layout.home).unwrap();
+        assert!(layout.link().unwrap(), "only the link of Paseo is left");
+        take_turns(&layout);
         fs::remove_dir_all(user).unwrap();
     }
 
@@ -577,19 +848,5 @@ mod tests {
             r"C:\Users\Alice\.paseo",
             r"C:\Users\Bob\.paseo"
         ));
-    }
-
-    #[test]
-    fn is_link_and_read_link_target_confirm_idempotent_reinstall() {
-        let user = user("idempotent");
-        assert!(!is_link(&bridge(&user)));
-        assert!(link(&user).unwrap());
-        assert!(is_link(&bridge(&user)));
-        assert_eq!(
-            absolute(&read_link_target(&bridge(&user)).unwrap(), &hexu_home(&user)),
-            user.join(".paseo")
-        );
-        assert!(!link(&user).unwrap());
-        fs::remove_dir_all(user).unwrap();
     }
 }

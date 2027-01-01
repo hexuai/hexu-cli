@@ -562,7 +562,7 @@ pub fn manage(c: &Cli, p: &Paths) -> Result {
         return c.emit(
             json!({"path":p.opt,"changed":changed}),
             if changed {
-                format!("removed {}; ~/.paseo, ~/.hexu and hexu stay", p.opt.display())
+                format!("removed {}; ~/.hexu, ~/.paseo and hexu stay", p.opt.display())
             } else {
                 format!("nothing to remove in {}", p.opt.display())
             },

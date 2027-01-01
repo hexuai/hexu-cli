@@ -45,7 +45,10 @@ In 1.0 the Paseo backend still handles wire protocol, authentication, and pairin
 ## Install and home layout
 
 - Binaries install under `$HEXU_PREFIX/bin` (default `~/.local/bin`) with versioned service directories under `$HEXU_PREFIX/opt/hexu/`.
-- State lives under `~/.hexu/<backend>`. For the Paseo backend, `~/.hexu/paseo` links to `~/.paseo` so existing sessions and workspaces remain shared (`src/install_shared/paseo_home.rs`).
+- State lives under `~/.hexu` (`HEXU_HOME`): `config.json` holds CLI settings, `ui/` belongs to hexu-ui, and `server/<backend>` is the home of a daemon backend.
+- `~/.hexu/server/paseo` and `~/.paseo` are one folder, so `hexu-server` and upstream Paseo can take turns on the same database, keys, settings, and plugins (`src/install_shared/paseo_home.rs`). Whichever exists first is the folder, and the other links to it. `hexu` passes, stores, and shows `~/.hexu/server/paseo`.
+- Home precedence: `--home`, `$HEXU_HOME/server/paseo`, `PASEO_HOME`, `~/.hexu/server/paseo`. With both variables set, `$HEXU_HOME/server/paseo` shares the folder that `PASEO_HOME` names.
+- `~/.hexu/paseo`, the link of hexu 1.1.10 and older, still selects the folder when `~/.hexu/server/paseo` is created.
 - Updates verify SHA-256 checksums before atomic replacement and record known-good versions so failed starts roll back cleanly.
 - Windows neither overwrites nor deletes a running program. `replace` in `src/files.rs` gives it a second name, such as `.hexu-ui.exe.0.old`, and then renames the new one over the first. The next update, or the next start of an installed hexu-ui, deletes the old ones that no longer run.
 - Each release of the service and UI has a folder of its own. On Windows an update also points the Start Menu, taskbar and desktop shortcuts of hexu-ui at the new one (`src/retarget-shortcuts.ps1`).

@@ -551,9 +551,7 @@ fn home_overrides_and_logs() {
     assert_eq!(
         j["home"],
         json!(
-            f.path(".paseo")
-                .canonicalize()
-                .unwrap_or_else(|_| f.path(".paseo"))
+            f.path(".hexu/server/paseo")
         )
     );
 }
@@ -1212,49 +1210,61 @@ fn ordinary_errors_do_not_write_crash_reports() {
 
 #[cfg(unix)]
 #[test]
-fn hexu_shares_the_paseo_home_through_one_link() {
+fn hexu_and_paseo_share_one_home() {
     let f = Fixture::new();
     f.release(r#"echo "$*" >> "$HOME/calls"; echo '{"pid":null}'"#);
     f.exe("prefix/bin/systemctl", "echo disabled");
     let plain = |argv: &[&str]| f.cmd(argv).env_remove("PASEO_HOME").output().unwrap();
-    let link = f.path(".hexu/paseo");
+    let home = |j: Value| PathBuf::from(j["home"].as_str().unwrap());
+    let own = f.path(".hexu/server/paseo");
     let root = f.0.path().canonicalize().unwrap();
 
     // Reading creates nothing, and another home needs no link.
-    data(plain(&["status"]));
+    assert_eq!(home(data(plain(&["status"]))), own);
     f.data(&["start"]);
     plain(&["start", "--home", "other"]);
-    assert!(link.symlink_metadata().is_err());
+    assert!(!f.path(".hexu/server").exists() && !f.path(".paseo").exists());
 
     // Sessions of upstream Paseo are there after the link, and its home stays one folder.
     let db = f.put(".paseo/paseo.db", "sessions");
+    assert_eq!(home(data(plain(&["status"]))), f.path(".paseo"), "not linked yet");
     plain(&["start"]);
-    assert_eq!(fs::read_link(&link).unwrap(), f.path(".paseo"));
-    assert_eq!(read(link.join("paseo.db")), "sessions");
+    assert_eq!(fs::read_link(&own).unwrap(), f.path(".paseo"));
+    assert_eq!(read(own.join("paseo.db")), "sessions");
     assert!(read(f.path("calls")).ends_with(&format!(
         "daemon start --home {} --json\n",
-        f.path(".paseo").display()
+        own.display()
     )));
-    fs::write(link.join("next"), "from hexu").unwrap();
-    fs::rename(link.join("next"), link.join("paseo.db")).unwrap();
+    fs::write(own.join("next"), "from hexu").unwrap();
+    fs::rename(own.join("next"), own.join("paseo.db")).unwrap();
     assert_eq!(read(db), "from hexu");
-    let home = |j: Value| PathBuf::from(j["home"].as_str().unwrap());
-    assert_eq!(home(data(plain(&["status"]))), f.path(".paseo"));
+    assert_eq!(home(data(plain(&["status"]))), own);
+
+    // Other names of the shared home are shown as its own, as for an agent of upstream Paseo.
+    assert_eq!(home(data(plain(&["status", "--home", "~/.paseo"]))), own);
+    let inherited = f.cmd(&["status"]).env("PASEO_HOME", f.path(".paseo")).output().unwrap();
+    assert_eq!(home(data(inherited)), own);
+
+    // `HEXU_HOME` goes before PASEO_HOME, and shares the home that PASEO_HOME names.
+    let both = |argv: &[&str]| {
+        f.cmd(argv).env("HEXU_HOME", f.path("state of hexu")).output().unwrap()
+    };
+    fs::create_dir(f.path("test home")).unwrap();
+    both(&["start"]);
+    assert_eq!(home(data(both(&["status"]))), f.path("state of hexu/server/paseo"));
+    assert_eq!(
+        fs::read_link(f.path("state of hexu/server/paseo")).unwrap(),
+        f.path("test home")
+    );
+    assert!(f.data(&["status"])["home"].as_str().unwrap().ends_with("test home"));
 
     // The link decides, below `--home` and PASEO_HOME.
     fs::create_dir(f.path("elsewhere")).unwrap();
-    fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(f.path("elsewhere"), &link).unwrap();
-    assert_eq!(home(data(plain(&["status"]))), f.path("elsewhere"));
-    assert!(f.data(&["status"])["home"].as_str().unwrap().ends_with("test home"));
-    let j = data(
-        f.cmd(&["status"])
-            .env_remove("PASEO_HOME")
-            .env("HEXU_HOME", f.path("state of hexu"))
-            .output()
-            .unwrap(),
-    );
-    assert_eq!(home(j), f.path(".paseo"), "another HEXU_HOME has its own link");
+    fs::remove_file(&own).unwrap();
+    std::os::unix::fs::symlink(f.path("elsewhere"), &own).unwrap();
+    assert_eq!(home(data(plain(&["status"]))), own);
+    let split = data(plain(&["migrate"]));
+    assert!(split["findings"].as_array().unwrap().iter().any(|f| f["id"] == "home.split"));
 
     // A missing drive does not start an empty home.
     fs::remove_dir(f.path("elsewhere")).unwrap();
@@ -1266,6 +1276,117 @@ fn hexu_shares_the_paseo_home_through_one_link() {
     }
     assert_eq!(read(f.path("calls")), calls);
     assert!(!root.join("elsewhere").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fresh_home_is_ready_for_paseo() {
+    let f = Fixture::new();
+    f.release("echo '{\"pid\":null}'");
+    f.bundled();
+    let done = f.cmd(&["plugins", "sync"]).env_remove("PASEO_HOME").output().unwrap();
+    assert_eq!(data(done)["seeded"], json!(["demo"]));
+    let (own, paseo) = (f.path(".hexu/server/paseo"), f.path(".paseo"));
+    assert!(own.symlink_metadata().unwrap().is_dir());
+    assert_eq!(fs::read_link(&paseo).unwrap(), own);
+    let config: Value = serde_json::from_str(&read(paseo.join("config.json"))).unwrap();
+    assert_eq!(config["plugins"]["demo"]["path"], json!(own.join("plugins/demo")));
+    assert!(paseo.join("plugins/demo/paseo-plugin.json").exists());
+    assert!(f.path(".hexu/config.json").symlink_metadata().is_err(), "that is for settings of hexu");
+}
+
+#[cfg(unix)]
+#[test]
+fn plugins_of_the_shared_home_have_the_path_of_hexu() {
+    let f = Fixture::new();
+    f.release("echo '{\"pid\":null}'");
+    f.bundled();
+    let plain = |argv: &[&str]| data(f.cmd(argv).env_remove("PASEO_HOME").output().unwrap());
+    plain(&["plugins", "sync"]);
+    // As upstream Paseo and hexu-ui write them.
+    let (own, paseo) = (f.path(".hexu/server/paseo"), f.path(".paseo"));
+    let manager = paseo.join("plugins/.hexu-ui/manager");
+    let config = json!({"plugins": {
+        "demo": {"source": "directory", "path": paseo.join("plugins/demo"), "enabled": false},
+        "user": {"source": "directory", "path": paseo.join("plugins/user"), "enabled": true},
+        "other": {"source": "directory", "path": "/srv/plugins/other", "enabled": true},
+        "manager": {"source": "directory", "path": manager, "enabled": true},
+    }});
+    f.put(".paseo/config.json", &config.to_string());
+    let shown = plain(&["plugin", "list"]);
+    for plugin in shown["plugins"].as_array().unwrap() {
+        let path = plugin["path"].as_str().unwrap();
+        assert!(!path.contains("/.paseo/"), "{path}");
+    }
+    let done = plain(&["plugins", "sync"]);
+    assert_eq!(done["unchanged"], json!(["demo"]), "{done}");
+    assert_eq!(done["skipped_user"], json!([]), "{done}");
+
+    let saved: Value = serde_json::from_str(&read(paseo.join("config.json"))).unwrap();
+    for name in ["demo", "user"] {
+        assert_eq!(saved["plugins"][name]["path"], json!(own.join("plugins").join(name)));
+    }
+    assert_eq!(saved["plugins"]["demo"]["enabled"], false);
+    assert_eq!(saved["plugins"]["other"]["path"], "/srv/plugins/other");
+    assert_eq!(saved["plugins"]["manager"]["path"], json!(manager), "hexu-ui compares it");
+    assert!(saved.get("pluginsEnabled").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn migration_moves_the_home_only_when_asked_and_stopped() {
+    let f = Fixture::new();
+    f.release(r#"cat "$HOME/status""#);
+    f.exe("prefix/bin/systemctl", "echo disabled");
+    f.put("status", r#"{"pid":null}"#);
+    f.put(".paseo/paseo.db", "sessions");
+    let plain = |argv: &[&str]| data(f.cmd(argv).env_remove("PASEO_HOME").output().unwrap());
+    let (own, paseo) = (f.path(".hexu/server/paseo"), f.path(".paseo"));
+    let planned = |j: &Value| j["actions"].as_array().unwrap().iter().any(|a| a["id"] == "home.move");
+
+    assert!(planned(&plain(&["migrate", "--move-home", "--dry-run"])));
+    assert!(own.symlink_metadata().is_err());
+    assert!(!planned(&plain(&["migrate", "--fix"])));
+    assert_eq!(fs::read_link(&own).unwrap(), paseo);
+
+    f.put("status", &json!({"pid": std::process::id(), "listen": "127.0.0.1:9"}).to_string());
+    assert!(!planned(&plain(&["migrate", "--move-home", "--dry-run"])), "a daemon runs");
+    f.put("status", r#"{"pid":null}"#);
+
+    plain(&["migrate", "--move-home", "--fix"]);
+    assert!(own.symlink_metadata().unwrap().is_dir());
+    assert_eq!(fs::read_link(&paseo).unwrap(), own);
+    assert_eq!(read(paseo.join("paseo.db")), "sessions");
+    assert!(!planned(&plain(&["migrate", "--move-home", "--fix"])));
+    f.fails(&["migrate", "--move-home"], 2, "usage");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn migration_names_the_home_as_hexu_does_in_its_unit() {
+    let f = Fixture::new();
+    f.release("echo '{\"pid\":null}'");
+    f.exe(
+        "prefix/bin/systemctl",
+        r#"case "$2" in is-active) echo inactive;; is-enabled) echo enabled;; esac"#,
+    );
+    f.put(".paseo/paseo.db", "sessions");
+    let exe = f.path("prefix/bin/hexud");
+    let unit = f.put(
+        "cfg/systemd/user/hexu.service",
+        &format!(
+            "# Created by hexu\n[Service]\nKillMode=process\nExecStart={0} daemon run --home %h/.paseo\nExecReload={0} daemon restart --home %h/.paseo\n",
+            exe.display()
+        ),
+    );
+    let old = read(&unit);
+    let plain = |argv: &[&str]| data(f.cmd(argv).env_remove("PASEO_HOME").output().unwrap());
+    let seen = plain(&["migrate"]);
+    assert!(seen["findings"].as_array().unwrap().iter().any(|f| f["id"] == "service.stale_systemd_user"));
+    assert_eq!(read(&unit), old);
+    plain(&["migrate", "--fix"]);
+    assert_eq!(read(&unit), old.replace("%h/.paseo", "%h/.hexu/server/paseo"));
+    assert_eq!(plain(&["migrate", "--fix"])["changed"], false);
 }
 
 #[cfg(target_os = "linux")]
@@ -1326,12 +1447,12 @@ fn migration_moves_turbopaseo_to_hexu() {
     assert_eq!(done["skipped"], json!([]));
     assert_eq!(plain(&["config", "get", "memory"])["value"], "2G");
     assert_eq!(read(f.path(".paseo/paseo.db")), "sessions");
-    assert_eq!(fs::read_link(f.path(".hexu/paseo")).unwrap(), f.path(".paseo"));
+    assert_eq!(fs::read_link(f.path(".hexu/server/paseo")).unwrap(), f.path(".paseo"));
 
     // The service runs hexud with the limits of before, and starts on login in place of the old one.
     let own = read(f.path("cfg/systemd/user/hexu.service"));
-    assert!(own.contains("bin/hexud daemon run --home %h/.paseo"), "{own}");
-    assert!(own.contains("bin/hexud daemon restart --home %h/.paseo"), "{own}");
+    assert!(own.contains("bin/hexud daemon run --home %h/.hexu/server/paseo"), "{own}");
+    assert!(own.contains("bin/hexud daemon restart --home %h/.hexu/server/paseo"), "{own}");
     assert!(!own.contains("paseo-tp"), "{own}");
     assert!(own.contains("Description=hexu daemon\n") && !own.contains("Paseo Daemon"), "{own}");
     assert_eq!(
