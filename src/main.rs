@@ -167,6 +167,17 @@ fn host() -> String {
         }
     )
 }
+const INSTALL_LOCK: &str = "opt/.hexu.lock";
+
+fn prefix_of_installed_cli(executable: &Path) -> Option<PathBuf> {
+    let bin = executable.parent()?;
+    let prefix = bin.parent()?;
+    // The installation lock remains beside the release directory after `hexu remove`.
+    (bin.file_name()?.eq_ignore_ascii_case("bin")
+        && (prefix.join("opt/hexu").is_dir() || prefix.join(INSTALL_LOCK).is_file()))
+    .then(|| prefix.to_owned())
+}
+
 struct Paths {
     prefix: PathBuf,
     opt: PathBuf,
@@ -177,7 +188,9 @@ impl Paths {
     fn new(arg: Option<&str>) -> Self {
         let prefix = resolve(
             env::var_os("HEXU_PREFIX")
+                .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
+                .or_else(|| env::current_exe().ok().as_deref().and_then(prefix_of_installed_cli))
                 .unwrap_or_else(|| home().join(".local")),
         );
         let layout = Layout::new(&home());
@@ -196,7 +209,7 @@ impl Paths {
         }
     }
     fn lock(&self) -> Result<Lock> {
-        Lock::acquire(&self.prefix.join("opt").join(".hexu.lock"), &self.opt)
+        Lock::acquire(&self.prefix.join(INSTALL_LOCK), &self.opt)
     }
     fn link(&self, name: &str) -> PathBuf {
         self.bin.join(if cfg!(windows) {

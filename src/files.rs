@@ -531,7 +531,7 @@ mod tests {
     mod windows {
         use super::*;
         use std::os::windows::fs::OpenOptionsExt as _;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc::{self, TryRecvError};
 
         /// A program that runs until its input closes.
         fn program(dir: &Path) -> PathBuf {
@@ -584,13 +584,14 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let target = program(dir.path());
             let running = start(&target);
-            let done = AtomicBool::new(false);
             thread::scope(|s| {
-                let watch = s.spawn(|| {
+                let (watching, completion) = mpsc::channel::<()>();
+                let watched = &target;
+                let watch = s.spawn(move || {
                     let (mut looks, mut missing) = (0u32, 0u32);
-                    while !done.load(Ordering::Relaxed) {
+                    while matches!(completion.try_recv(), Err(TryRecvError::Empty)) {
                         looks += 1;
-                        let found = target.symlink_metadata();
+                        let found = watched.symlink_metadata();
                         missing += u32::from(found.is_err_and(|e| e.kind() == io::ErrorKind::NotFound));
                     }
                     (looks, missing)
@@ -598,7 +599,7 @@ mod tests {
                 for n in 0..200 {
                     replace(&staged(dir.path(), &n.to_string()), &target).unwrap();
                 }
-                done.store(true, Ordering::Relaxed);
+                drop(watching);
                 let (looks, missing) = watch.join().unwrap();
                 assert!(looks > 1000, "{looks} looks");
                 assert_eq!(missing, 0, "of {looks} looks");

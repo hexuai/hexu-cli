@@ -264,6 +264,37 @@ fn a_hexu_that_fails_in_its_place_gives_way_to_the_one_that_runs() {
 }
 
 #[test]
+fn server_updates_keep_the_desktop_when_its_release_is_older_or_pending() {
+    if !is_throwaway() {
+        return;
+    }
+    let a = Account::new();
+    let installed = "hexu-ui-v3.0.0";
+    a.hub.server("hexu-server-v1.0.0");
+    a.hub.ui(installed);
+    a.data(&["install", "--json"]);
+    let original = fs::read(a.release().join("hexu-ui.exe")).unwrap();
+
+    a.hub.ui("hexu-ui-v2.0.0");
+    for server in ["hexu-server-v2.0.0", "hexu-server-v3.0.0"] {
+        a.hub.server(server);
+        let report = a.data(&["update", "--json"]);
+        assert_eq!(report["paseo_changed"], true, "{report}");
+        assert_eq!(report["hexu_ui_changed"], false, "{report}");
+        let release = a.release();
+        assert_eq!(fs::read(release.join("hexu-ui.exe")).unwrap(), original);
+        assert_eq!(version(&release.join("hexu-ui.exe")), installed);
+        assert_eq!(
+            fs::read_to_string(release.join(".hexu-ui-tag")).unwrap().trim(),
+            installed
+        );
+
+        // The next server publishes before a Windows desktop build is listed.
+        a.hub.files.lock().unwrap().insert("/repos/hexuai/hexu-ui/releases".into(), b"[]".into());
+    }
+}
+
+#[test]
 fn a_running_hexu_ui_and_daemon_are_updated_and_handed_over() {
     if !is_throwaway() {
         return;

@@ -61,12 +61,13 @@ impl Finding {
         .any(|start| issue.starts_with(start));
         Self::new(if broken { ERROR } else { WARNING }, "daemon", issue)
     }
-    pub fn json(&self) -> Json {
+    pub fn json(&self, fix_command: Option<&str>) -> Json {
         json!({
             "id": self.id,
             "severity": self.severity,
             "message": self.message,
             "fix": self.fix,
+            "fix_command": fix_command,
             "action": self.action,
         })
     }
@@ -791,12 +792,16 @@ fn failed_plugins(list: &[Json]) -> Vec<Finding> {
                 "" => String::new(),
                 error => format!(": {}", clean(error)),
             };
-            Finding::new(
-                ERROR,
-                "plugin.failed",
-                format!("The plugin {} did not start{reason}", clean(plugin.s("id"))),
-            )
-            .action("open_plugins")
+            let mut message = format!("The plugin {} did not start{reason}", clean(plugin.s("id")));
+            let path = Path::new(plugin.s("path"));
+            if plugin["id"] == "alias"
+                && plugin.s("error").starts_with("Plugin entry points are missing:")
+                && path.is_absolute()
+                && json_file(&path.join(plugins::MARK))["id"] == "alias"
+            {
+                message.push_str(". If you switched to upstream Paseo, restore its Alias plugin entry in config.json and keep the saved settings in place. See https://github.com/hexuai/hexu/blob/main/docs/migration.md#restore-the-original-alias-plugin");
+            }
+            Finding::new(ERROR, "plugin.failed", message).action("open_plugins")
         })
         .collect()
 }

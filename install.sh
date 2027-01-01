@@ -6,7 +6,12 @@ UI_REPO="${HEXU_UI_REPO:-${HEXU_REPO:-hexuai/hexu-ui}}"
 # Has the macOS app. Its release hexu-packages-v1.2.3 is made from hexu-ui-v1.2.3.
 PACKAGES_REPO="${HEXU_PACKAGES_REPO:-${HEXU_REPO:-hexuai/hexu}}"
 SERVER_REPO="${HEXU_SERVER_REPO:-${HEXU_REPO:-hexuai/hexu-server}}"
-PREFIX="${HEXU_PREFIX:-$HOME/.local}"
+default_prefix="$HOME/.local"
+PREFIX="${HEXU_PREFIX:-$default_prefix}"
+case "$PREFIX" in
+  /*) ;;
+  *) PREFIX="$(pwd -P)/$PREFIX" ;;
+esac
 BIN_DIR="$PREFIX/bin"
 
 os="$(uname -s)"
@@ -101,10 +106,11 @@ latest_tag_for() {
   printf '%s\n' "$tag"
 }
 
-# Whether release $2 in repo $1 has file $3. Ends the script if GitHub gives no clear answer.
-has_file() {
-  file_url="$github_base/$1/releases/download/$2/$3.sha256"
-  code="$(fetch_url -sSL -o /dev/null -w '%{http_code}' "$file_url")" || {
+# Tests a release URL and surfaces errors other than a missing file.
+probe_url() {
+  file_url="$1"
+  shift
+  code="$(fetch_url -sSL -o /dev/null -w '%{http_code}' "$@" "$file_url")" || {
     explain 000
     exit 1
   }
@@ -115,6 +121,15 @@ has_file() {
   printf '%s: HTTP %s\n' "$file_url" "$code" >&2
   explain "$code"
   exit 1
+}
+
+has_file() {
+  probe_url "$github_base/$1/releases/download/$2/$3.sha256"
+}
+
+# A checksum can be published before the download itself.
+has_download() {
+  probe_url "$github_base/$1/releases/download/$2/$3" --head && has_file "$@"
 }
 
 # Prints the newest non-draft, non-prerelease tag in repo $1 containing asset $2 for track $3
@@ -145,8 +160,8 @@ api_release_with() {
       return tag ~ /^(hexu-server-v|v)[0-9]/
     }
     function cmp_tag(a, b,   ta, tb, na, nb, ia, ib, i, lim, va, vb, an, bn) {
-      ta = (index(a, "hexu-ui-v") == 1 || index(a, "hexu-server-v") == 1) ? 1 : 0
-      tb = (index(b, "hexu-ui-v") == 1 || index(b, "hexu-server-v") == 1) ? 1 : 0
+      ta = (a ~ /^hexu-(v|ui-v|server-v)/) ? 1 : 0
+      tb = (b ~ /^hexu-(v|ui-v|server-v)/) ? 1 : 0
       if (ta != tb) return ta - tb
       na = split(a, ia, /[^0-9]+/)
       nb = split(b, ib, /[^0-9]+/)
@@ -255,19 +270,19 @@ package_source() {
   case "$1" in
     hexu-ui-v*)
       ps_tag="hexu-packages-v${1#hexu-ui-v}"
-      if has_file "$PACKAGES_REPO" "$ps_tag" "$2"; then
+      if has_download "$PACKAGES_REPO" "$ps_tag" "$2"; then
         printf '%s %s\n' "$PACKAGES_REPO" "$ps_tag"
         return
       fi
       ;;
   esac
-  if has_file "$UI_REPO" "$1" "$2"; then printf '%s %s\n' "$UI_REPO" "$1"; fi
+  if has_download "$UI_REPO" "$1" "$2"; then printf '%s %s\n' "$UI_REPO" "$1"; fi
 }
 
 # Whether the release $2 in repo $1 has file $3 for track $4. Packages of hexu-ui can be in another repo.
 release_has() {
   if [ "$4" != ui ]; then
-    has_file "$1" "$2" "$3"
+    has_download "$1" "$2" "$3"
     return
   fi
   rh_source="$(package_source "$2" "$3")" || exit 1
@@ -313,7 +328,7 @@ release_with() {
 # Prefer dedicated releases via API and fall back to /releases/latest (and Atom on macOS).
 component_release_with() {
   api_tag="$(api_release_with "$1" "$3" "$4")"
-  if [ -n "$api_tag" ] && has_file "$1" "$api_tag" "$3"; then
+  if [ -n "$api_tag" ] && release_has "$1" "$api_tag" "$3" "$4"; then
     printf '%s\n' "$api_tag"
     return
   fi
@@ -358,17 +373,27 @@ fetch() {
   return 1
 }
 
+installed_mac_app_tag() {
+  [ -x "$1/Contents/MacOS/hexu-ui" ] || return 1
+  bundle_version="$(plutil -extract CFBundleShortVersionString raw -o - "$1/Contents/Info.plist" 2>/dev/null)" || return 1
+  printf '%s\n' "$bundle_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || return 1
+  bundle_tag="hexu-ui-v$bundle_version"
+
+  # A receipt can supply the release revision when it describes this bundle.
+  if [ -f "$2" ] && [ "$(plutil -extract path raw -o - "$2" 2>/dev/null)" = "$1" ]; then
+    receipt_tag="$(plutil -extract tag raw -o - "$2" 2>/dev/null || true)"
+    case "$receipt_tag" in
+      "$bundle_tag"-[1-9]*)
+        revision="${receipt_tag#"$bundle_tag"-}"
+        case "$revision" in *[!0-9]*) ;; *) bundle_tag="$receipt_tag" ;; esac
+        ;;
+    esac
+  fi
+  printf '%s\n' "$bundle_tag"
+}
+
 # Installs hexu.app into /Applications (or ~/Applications if not writable).
 install_app() {
-  image=hexu-ui-macos.dmg
-  app_tag="$(package_release_with "$image")" || return 1
-  if [ -z "$app_tag" ]; then
-    printf 'No release has hexu-ui for macOS yet. Run this script again later.\n' >&2
-    return 1
-  fi
-  app_source="$(package_source "$app_tag" "$image")" || return 1
-  fetch "${app_source% *}" "${app_source#* }" "$image" || return 1
-
   system_apps="${HEXU_SYSTEM_APPLICATIONS:-/Applications}"
   if [ -d "$HOME/Applications/hexu.app" ]; then
     folder="$HOME/Applications"
@@ -380,8 +405,6 @@ install_app() {
     folder="$HOME/Applications"
   fi
   app="$folder/hexu.app"
-  app_target="$app"
-  mkdir -p "$folder" "$tmp_dir/disk" || return 1
   if [ ! -e "$app" ]; then
     for leftover in "$folder"/.hexu.app.old.*; do
       if [ -d "$leftover" ]; then
@@ -390,6 +413,24 @@ install_app() {
       fi
     done
   fi
+
+  image=hexu-ui-macos.dmg
+  record="$PREFIX/opt/hexu/hexu-ui-macos.json"
+  app_tag="$(package_release_with "$image")" || return 1
+  installed_app_tag="$(installed_mac_app_tag "$app" "$record" || true)"
+  if [ -n "$installed_app_tag" ] && { [ -z "$app_tag" ] || tag_is_newer "$installed_app_tag" "$app_tag"; }; then
+    printf 'Keeping installed desktop app %s in %s.\n' "$installed_app_tag" "$app"
+    return 0
+  fi
+  if [ -z "$app_tag" ]; then
+    printf 'No release has hexu-ui for macOS yet. Run this script again later.\n' >&2
+    return 1
+  fi
+  app_source="$(package_source "$app_tag" "$image")" || return 1
+  fetch "${app_source% *}" "${app_source#* }" "$image" || return 1
+
+  app_target="$app"
+  mkdir -p "$folder" "$tmp_dir/disk" || return 1
   new_app="$folder/.hexu.app.$$"
   disk="$tmp_dir/disk"
   if ! hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$disk" "$tmp_dir/$image" </dev/null; then
@@ -424,7 +465,6 @@ install_app() {
   app_target=""
 
   # Tells hexu which release the app is from.
-  record="$PREFIX/opt/hexu/hexu-ui-macos.json"
   record_tmp="$record.$$.tmp"
   path="$(printf '%s' "$app" | sed 's/[\\"]/\\&/g')"
   read -r sum _ <"$tmp_dir/$image.sha256"
@@ -434,10 +474,22 @@ install_app() {
   printf 'Installed hexu %s in %s\n' "$app_tag" "$app"
 }
 
+installed_cli_tag() {
+  [ -x "$BIN_DIR/hexu" ] || return 1
+  current_version="$("$BIN_DIR/hexu" --version </dev/null 2>/dev/null)" || return 1
+  current_version="${current_version#hexu-v}"
+  case "$current_version" in *[!0-9.-]*) return 1 ;; esac
+  printf '%s\n' "$current_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$' || return 1
+  printf 'hexu-v%s\n' "$current_version"
+}
+
 cli_latest="$(latest_tag_for "$CLI_REPO")"
 asset="hexu-$host"
 hexu_tag="$(component_release_with "$CLI_REPO" "$cli_latest" "$asset" "hexu")"
-if [ -z "$hexu_tag" ]; then
+current_cli_tag="$(installed_cli_tag || true)"
+if [ -n "$current_cli_tag" ] && { [ -z "$hexu_tag" ] || tag_is_newer "$current_cli_tag" "$hexu_tag"; }; then
+  printf 'Keeping installed CLI %s in %s.\n' "$current_cli_tag" "$BIN_DIR"
+elif [ -z "$hexu_tag" ]; then
   if [ -z "$cli_latest" ]; then
     code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 20 --max-time 30 \
       "$github_base/$CLI_REPO/releases/latest" 2>/dev/null)" || code=000
@@ -449,12 +501,12 @@ if [ -z "$hexu_tag" ]; then
     printf 'No release has %s yet\n' "$asset" >&2
   fi
   exit 1
+else
+  fetch "$CLI_REPO" "$hexu_tag" "$asset"
+  mkdir -p "$BIN_DIR"
+  install -m 755 "$tmp_dir/$asset" "$new_hexu"
+  mv -f "$new_hexu" "$BIN_DIR/hexu"
 fi
-fetch "$CLI_REPO" "$hexu_tag" "$asset"
-
-mkdir -p "$BIN_DIR"
-install -m 755 "$tmp_dir/$asset" "$new_hexu"
-mv -f "$new_hexu" "$BIN_DIR/hexu"
 
 app_missing=""
 if [ "$os" = Darwin ] && ! install_app; then app_missing=1; fi
@@ -515,11 +567,50 @@ install_newer_linux_ui() {
   printf 'Installed hexu-ui %s\n' "$ui_tag"
 }
 
+# Quote paths in commands printed for the user to run in another shell.
+shell_quote() {
+  quoted_path="$(printf '%s.\n' "$1" | sed "s/'/'\\\\''/g")"
+  printf "'%s'" "${quoted_path%.}"
+}
+
+retry_command() {
+  printf '  HEXU_PREFIX=%s %s install\n' "$(shell_quote "$PREFIX")" "$(shell_quote "$BIN_DIR/hexu")"
+}
+
 # On macOS a server build can arrive later than Linux/Windows. Prefer hexu-server-<host>,
 # with graceful fallback to legacy hexud-<host> if an older release only published hexud-.
 daemon_failed() {
-  printf '\nThe hexu command is installed in %s, but the daemon is not. Run "%s/hexu install" to try again.\n' "$BIN_DIR" "$BIN_DIR" >&2
+  printf '\nThe hexu command is installed in %s. To retry the server installation:\n' "$BIN_DIR" >&2
+  retry_command >&2
   exit "$1"
+}
+
+daemon_unpublished() {
+  case "$(tail -n 1 "$tmp_dir/daemon-install.err")" in
+    "hexu: no release found for $host" | \
+    "hexu: $github_base/$SERVER_REPO/releases/latest does not exist" | \
+    "see: $github_base/$SERVER_REPO/releases" | \
+    "hexu: $github_base/$SERVER_REPO/releases/download/"*"/$legacy_server_asset.sha256 does not exist") return 0 ;;
+  esac
+  # Newer CLI versions put the platform error before a retry hint.
+  case "$(sed -n '/^hexu: /p' "$tmp_dir/daemon-install.err" | tail -n 1)" in
+    "hexu: "*" has no gateway build for $host") return 0 ;;
+  esac
+  return 1
+}
+
+# An explicit file install bypasses the CLI's published release selection.
+installed_gateway_at_least() {
+  gateway_dir="$PREFIX/opt/hexu/current"
+  if [ ! -x "$gateway_dir/hexu-server" ] && [ ! -x "$gateway_dir/hexud" ] && [ ! -x "$gateway_dir/paseo" ]; then
+    return 1
+  fi
+  gateway_tag="$(cat "$gateway_dir/.hexu-tag" 2>/dev/null || cat "$PREFIX/opt/hexu/release" 2>/dev/null)" || return 1
+  case "$gateway_tag" in
+    hexu-server-v[0-9]* | v[0-9]*) ;;
+    *) return 1 ;;
+  esac
+  [ "$gateway_tag" = "$1" ] || tag_is_newer "$gateway_tag" "$1"
 }
 
 server_asset="hexu-server-$host"
@@ -559,23 +650,21 @@ if [ -z "$daemon_tag" ]; then
   else
     status=$?
     # Match only missing-release errors. Preserve other install failures.
-    case "$(tail -n 1 "$tmp_dir/daemon-install.err")" in
-      "hexu: no release found for $host" | \
-      "hexu: $github_base/$SERVER_REPO/releases/latest does not exist" | \
-      "see: $github_base/$SERVER_REPO/releases" | \
-      "hexu: $github_base/$SERVER_REPO/releases/download/"*"/$legacy_server_asset.sha256 does not exist")
-        daemon_missing=1
-        printf 'Warning: hexu-server is not published for %s yet. Run `hexu install` once it is available.\n' "$host" >&2
-        ;;
-      *)
-        cat "$tmp_dir/daemon-install.err" >&2
-        daemon_failed "$status"
-        ;;
-    esac
+    if daemon_unpublished; then
+      daemon_missing=1
+      printf 'Warning: hexu-server is not published for %s yet.\n' "$host" >&2
+    else
+      cat "$tmp_dir/daemon-install.err" >&2
+      daemon_failed "$status"
+    fi
   fi
 elif [ "$daemon_tag" != "$server_latest" ]; then
-  fetch "$SERVER_REPO" "$daemon_tag" "$daemon_asset" || daemon_failed 1
-  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/$daemon_asset" </dev/null || daemon_failed "$?"
+  if installed_gateway_at_least "$daemon_tag"; then
+    printf 'Keeping installed gateway %s.\n' "$gateway_tag"
+  else
+    fetch "$SERVER_REPO" "$daemon_tag" "$daemon_asset" || daemon_failed 1
+    HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/$daemon_asset" </dev/null || daemon_failed "$?"
+  fi
 else
   HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install </dev/null || daemon_failed "$?"
 fi
@@ -591,14 +680,23 @@ fi
 case ":${PATH:-}:" in
   *":$BIN_DIR:"*) ;;
   *)
-    printf '\nAdd %s to your PATH:\n  export PATH="%s:$PATH"\n' "$BIN_DIR" "$BIN_DIR"
+    printf '\nAdd Hexu to your PATH:\n  export PATH=%s:"$PATH"\n' "$(shell_quote "$BIN_DIR")"
     ;;
 esac
+
+if [ "$PREFIX" != "$default_prefix" ]; then
+  printf '\nSet the install location when using hexu:\n  export HEXU_PREFIX=%s\n' "$(shell_quote "$PREFIX")"
+fi
 
 if [ -n "$app_missing" ]; then
   installed="command and the daemon are"
   [ -z "$daemon_missing" ] || installed="command is"
-  printf '\nThe hexu %s installed, but hexu.app is not\n' "$installed" >&2
+  printf '\nThe hexu %s installed.\n' "$installed" >&2
+  if [ -x "$app/Contents/MacOS/hexu-ui" ]; then
+    printf 'Desktop setup did not finish. You can open the app at %s.\n' "$app" >&2
+  else
+    printf 'hexu.app could not be installed.\n' >&2
+  fi
   exit 1
 fi
 
@@ -613,11 +711,12 @@ fi
 printf '\nNext steps:\n'
 if [ -n "$daemon_missing" ]; then
   [ -z "$client" ] || printf '  %s to connect to another computer.\n' "$client"
-  printf '  Run "hexu install" once hexu-server is published.\n'
+  printf '  Once hexu-server is published, run:\n'
+  retry_command
 elif [ -n "$client" ]; then
   printf '  %s. Its setup starts the daemon and finds your coding tools.\n' "$client"
 else
-  printf '  hexu start    start the daemon on this computer\n'
-  printf '  hexu pair     connect to it from another device\n'
-  printf '  hexu doctor   check the installation\n'
+  printf '  hexu start          start the daemon on this computer\n'
+  printf '  hexu pair --relay   enable relay and show a QR code\n'
+  printf '  hexu doctor         check the installation\n'
 fi

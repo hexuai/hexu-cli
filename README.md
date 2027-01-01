@@ -14,11 +14,11 @@ Website: [https://hexu.ai](https://hexu.ai)
 curl -fsSL https://hexu.ai/install.sh | sh
 ```
 
-If no `hexu-server` release is published for your system, the script installs the rest and says so. Run `hexu install` once one is published.
+Follow the printed commands to set up your shell and start Hexu. If a server build is unavailable for your system, the installer prints a command you can run once a build is published. Run the `hexu` command from your custom install to use that prefix. Set `HEXU_PREFIX` to select a different prefix explicitly.
 
 ### Windows
 
-Download `hexu-installer-windows-x64.exe` from [`hexuai/hexu` Releases](https://github.com/hexuai/hexu/releases) and run it to install `hexu`, `hexu-ui`, and `hexu-server`.
+Download `hexu-installer-windows-x64.exe` and its `.sha256` file from [`hexuai/hexu` Releases](https://github.com/hexuai/hexu/releases). Follow the [Windows setup guide](https://github.com/hexuai/hexu/blob/main/docs/user/getting-started.md#windows-x64) to verify and run it.
 
 ### Run from source
 
@@ -50,11 +50,11 @@ They use the proxy in `HTTPS_PROXY` or `ALL_PROXY`: `http://`, `https://`, `sock
 
 | Command | Action |
 | --- | --- |
-| `hexu install` | Install `hexu-ui` and the local background service |
+| `hexu install` | Install `hexu-server`. Also installs the desktop app on Linux x64 and Windows x64 |
 | `hexu update --check` | Check for newer `hexu`, `hexu-ui`, and `hexu-server` releases |
 | `hexu status` | Inspect installed binaries, running service, and cgroup limits |
 | `hexu doctor` | [Find problems](docs/user/doctor.md) with the service, saved hosts, plugins and launchers, and how to fix them |
-| `hexu skills sync` | Sync bundled hexu skills into agent tool directories |
+| `hexu skills install --all` | Install bundled Hexu skills into agent tool directories |
 | `hexu ssh <host>` | Forward and connect to a remote Hexu server over SSH |
 
 ## Releases

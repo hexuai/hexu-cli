@@ -118,11 +118,11 @@ jobs:
         with:
           crate: hexu-cli-windows
           lock-hash: ${{ hashFiles('Cargo.lock') }}
-      - name: Test updates of running programs
+      - name: Test CLI and updates of running programs
         env:
           # The runner is thrown away, so the tests may change its registry.
           HEXU_TEST_WINDOWS_SYSTEM: '1'
-        run: cargo test --locked --bin hexu --test windows_update -- --nocapture
+        run: cargo test --locked --bin hexu --test cli --test windows_update -- --nocapture
 
   check-macos:
     name: Cross-check macOS (${{ matrix.label }})

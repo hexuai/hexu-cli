@@ -554,8 +554,44 @@ fn doctor_reports_relay_hosts_helpers_and_crashes() {
     let text = f.cmd(&["doctor", "-otext"]).output().unwrap();
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("\nerror: The relay host \"Studio\""), "{text}");
-    assert!(text.contains("\n  fix: hexu install"), "{text}");
+    let fix = find("install.missing")["fix_command"].as_str().unwrap();
+    assert!(text.contains(&format!("\n  fix: {fix}")), "{text}");
 }
+#[cfg(unix)]
+#[test]
+fn a_doctor_repair_targets_the_inspected_cli_prefix_and_home() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let executable = f.path("inspected CLI");
+    fs::copy(BIN, &executable).unwrap();
+    let prefix = f.path("another prefix's bin $");
+    let selected = f.path("another daemon's home $");
+    let output = Command::new(&executable)
+        .args(["doctor", "--home", selected.to_str().unwrap(), "--json"])
+        .env("HOME", f.0.path())
+        .env("HEXU_PREFIX", &prefix)
+        .env("PASEO_HOME", f.path("unselected"))
+        .output().unwrap();
+    let report = data(output);
+    let missing = report["findings"].as_array().unwrap().iter()
+        .find(|finding| finding["id"] == "install.missing").unwrap();
+    assert_eq!(missing["fix"], "hexu install");
+    let command = missing["fix_command"].as_str().unwrap();
+
+    // Replace the inspected CLI in the temporary fixture with a recorder before running the repair.
+    fs::write(&executable, "#!/bin/sh\nprintf '%s\n' \"$HEXU_PREFIX\" \"$PASEO_HOME\" \"$*\"\n").unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = Command::new("sh")
+        .args(["-c", command])
+        .env("HEXU_PREFIX", f.path("different prefix"))
+        .env("PASEO_HOME", f.path("different home"))
+        .output().unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(String::from_utf8(ran.stdout).unwrap(),
+        format!("{}\n{}\ninstall\n", prefix.display(), selected.display()));
+}
+
 #[test]
 fn config_round_trip_preserves_other_values() {
     let f = Fixture::new();
@@ -622,10 +658,8 @@ fn home_overrides_and_logs() {
             .unwrap(),
     );
     assert_eq!(
-        j["home"],
-        json!(
-            f.path(".hexu/server/paseo")
-        )
+        Path::new(j["home"].as_str().unwrap()),
+        f.path(".hexu/server/paseo"),
     );
 }
 #[cfg(unix)]
@@ -662,6 +696,108 @@ impl Fixture {
         );
     }
 }
+#[test]
+fn commands_follow_the_installed_cli_and_honor_an_explicit_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let prefix = root.path().join("custom install");
+    let bin = prefix.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(prefix.join("opt/hexu")).unwrap();
+    let name = format!("hexu{}", std::env::consts::EXE_SUFFIX);
+    let program = bin.join(&name);
+    fs::copy(BIN, &program).unwrap();
+    let run = |path: &Path, override_prefix: &Path, args: &[&str]| {
+        Command::new(path)
+            .env("HOME", root.path())
+            .env("USERPROFILE", root.path())
+            .env("XDG_DATA_HOME", root.path().join("data"))
+            .env("HEXU_PREFIX", override_prefix)
+            .env("HEXU_HOME", root.path().join("state"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let reported_prefix = |path: &Path, override_prefix: &Path| {
+        let output = run(path, override_prefix, &["--help"]);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.split_once("installation prefix: ").map(|(_, value)| value))
+            .map(PathBuf::from)
+            .expect("help should report the install prefix")
+    };
+    let empty = Path::new("");
+    assert_eq!(reported_prefix(&program, empty), prefix);
+    let override_prefix = root.path().join("override");
+    assert_eq!(reported_prefix(&program, &override_prefix), override_prefix);
+    let removed = data(run(&program, empty, &["remove", "--json"]));
+    assert_eq!(
+        Path::new(removed["path"].as_str().unwrap()),
+        prefix.join("opt").join("hexu")
+    );
+    assert_eq!(removed["changed"], true);
+    assert_eq!(reported_prefix(&program, empty), prefix);
+    let portable_bin = root.path().join("portable/bin");
+    fs::create_dir_all(&portable_bin).unwrap();
+    let portable = portable_bin.join(name);
+    fs::copy(&program, &portable).unwrap();
+    assert_eq!(reported_prefix(&portable, empty), root.path().join(".local"));
+}
+
+#[test]
+fn plugin_output_distinguishes_configuration_from_activation() {
+    let f = Fixture::new();
+    f.put("notes/paseo-plugin.json", r#"{"id":"notes","name":"Notes"}"#);
+    f.put("notes/index.server.ts", "export default function () {};");
+    let add = f.run(&["plugin", "add", "./notes"]);
+    assert!(add.status.success(), "{add:?}");
+    let guidance = String::from_utf8(add.stderr).unwrap();
+    assert!(guidance.contains("plugin system is disabled"), "{guidance}");
+    assert!(!guidance.contains("restart"), "{guidance}");
+    let list = f.data(&["plugin", "list"]);
+    assert_eq!(list["pluginsEnabled"], false);
+    assert_eq!(list["plugins"][0]["enabled"], false);
+
+    let config_path = f.path("test home/config.json");
+    let mut config = serde_json::from_str::<Value>(&read(&config_path)).unwrap();
+    config["pluginsEnabled"] = json!(true);
+    fs::write(&config_path, config.to_string()).unwrap();
+    let update = f.run(&["plugin", "update", "notes"]);
+    assert!(update.status.success(), "{update:?}");
+    let guidance = String::from_utf8(update.stderr).unwrap();
+    assert!(guidance.contains("hexu plugin enable notes"), "{guidance}");
+    assert!(!guidance.contains("restart"), "{guidance}");
+
+    f.data(&["plugin", "add", "./notes", "--enable"]);
+    let update = f.run(&["plugin", "update", "notes"]);
+    assert!(update.status.success(), "{update:?}");
+    let guidance = String::from_utf8(update.stderr).unwrap();
+    assert!(guidance.contains("hexu plugin reload notes"), "{guidance}");
+    assert!(!guidance.contains("restart"), "{guidance}");
+
+    let settings = f.put("test home/plugin-settings/notes/display.json", r#"{"enabled":true}"#);
+    #[cfg(unix)]
+    let original = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&settings).unwrap().ino()
+    };
+    let removed = f.run(&["--output", "text", "plugin", "remove", "notes"]);
+    assert!(removed.status.success(), "{removed:?}");
+    let summary = String::from_utf8(removed.stdout).unwrap();
+    assert_eq!(summary.lines().next(), Some("removed notes"));
+    assert!(summary.contains("Saved settings stay in place."), "{summary}");
+    assert!(summary.contains("same plugin ID in this daemon home"), "{summary}");
+    assert_eq!(read(&settings), r#"{"enabled":true}"#);
+    f.data(&["plugin", "add", "./notes", "--enable"]);
+    assert_eq!(read(&settings), r#"{"enabled":true}"#);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::metadata(&settings).unwrap().ino(), original);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn pair_forwards_exact_arguments_and_exit_status() {
@@ -1160,8 +1296,42 @@ chmod +x "$dir/hexud""#,
     );
     assert_eq!(f.data(&["prune", "--keep", "1"])["changed"], true);
     assert_eq!(f.data(&["releases"])["items"].as_array().unwrap().len(), 2);
+    let saved = f.put("test home/plugin-settings/demo/display.json", r#"{"keep":true}"#);
     assert_eq!(f.data(&["remove"])["changed"], true);
     assert_eq!(f.data(&["remove"])["changed"], false);
+    assert_eq!(read(&saved), r#"{"keep":true}"#);
+    assert_eq!(f.data(&["install", "bundle"])["changed"], true);
+    assert_eq!(read(&saved), r#"{"keep":true}"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_conflicts_with_a_daemon_home_inside_the_release_directory() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let release = f.release("exit 0");
+    let home = f.path("prefix/opt/hexu/custom home");
+    let settings = f.put(
+        "prefix/opt/hexu/custom home/plugin-settings/demo/settings.json",
+        "original",
+    );
+    let alias = f.path("linked home");
+    symlink(&home, &alias).unwrap();
+    fs::create_dir(f.path("prefix/bin")).unwrap();
+    let launcher = f.path("prefix/bin/hexu-server");
+    symlink(release.join("hexu-server"), &launcher).unwrap();
+
+    for selected in [home, alias] {
+        let output = f.cmd(&["uninstall", "--json"])
+            .env("PASEO_HOME", selected)
+            .output()
+            .unwrap();
+        let err = command_error(output, 4);
+        assert_eq!(err["kind"], "conflict");
+        assert!(err["message"].as_str().unwrap().contains("would delete saved data"));
+        assert_eq!(read(&settings), "original");
+        assert!(launcher.is_file());
+    }
 }
 #[cfg(target_os = "linux")]
 #[test]
@@ -1294,14 +1464,18 @@ fn hexu_and_paseo_share_one_home() {
 
     // Reading creates nothing, and another home needs no link.
     assert_eq!(home(data(plain(&["status"]))), own);
+    let local_socket = json!({"daemon": {"listen": f.path("test-daemon.sock")}}).to_string();
+    f.put("test home/config.json", &local_socket);
     f.data(&["start"]);
-    plain(&["start", "--home", "other"]);
+    f.put("other/config.json", &local_socket);
+    data(plain(&["start", "--home", "other"]));
     assert!(!f.path(".hexu/server").exists() && !f.path(".paseo").exists());
 
     // Sessions of upstream Paseo are there after the link, and its home stays one folder.
     let db = f.put(".paseo/paseo.db", "sessions");
+    f.put(".paseo/config.json", &local_socket);
     assert_eq!(home(data(plain(&["status"]))), f.path(".paseo"), "not linked yet");
-    plain(&["start"]);
+    data(plain(&["start"]));
     assert_eq!(fs::read_link(&own).unwrap(), f.path(".paseo"));
     assert_eq!(read(own.join("paseo.db")), "sessions");
     assert!(read(f.path("calls")).ends_with(&format!(
@@ -1322,8 +1496,7 @@ fn hexu_and_paseo_share_one_home() {
     let both = |argv: &[&str]| {
         f.cmd(argv).env("HEXU_HOME", f.path("state of hexu")).output().unwrap()
     };
-    fs::create_dir(f.path("test home")).unwrap();
-    both(&["start"]);
+    data(both(&["start"]));
     assert_eq!(home(data(both(&["status"]))), f.path("state of hexu/server/paseo"));
     assert_eq!(
         fs::read_link(f.path("state of hexu/server/paseo")).unwrap(),
@@ -2143,6 +2316,10 @@ fn bubblewrap_shadows_on_fake_daemon_start() {
     {
         return;
     }
+    f.put(
+        "test home/config.json",
+        &json!({"daemon": {"listen": f.path("test-daemon.sock")}}).to_string(),
+    );
     f.release(
         r#"
 case "$2" in

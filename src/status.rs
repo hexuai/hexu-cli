@@ -50,8 +50,9 @@ pub fn listener(endpoint: &str, pid: Option<u32>, worker: Option<u32>) -> &'stat
         return "unknown";
     }
     let Some(port) = endpoint
-        .rsplit_once(':')
-        .and_then(|x| x.1.parse::<u16>().ok())
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse::<u16>().ok())
         .filter(|n| *n > 0)
     else {
         return "unknown";
@@ -99,9 +100,12 @@ pub fn listener(endpoint: &str, pid: Option<u32>, worker: Option<u32>) -> &'stat
 #[test]
 fn doctor_detects_an_occupied_windows_listener_without_a_daemon() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = held.local_addr().unwrap().to_string();
-    assert_eq!(listener(&address, None, None), "occupied");
-    assert_eq!(listener(&address, Some(std::process::id()), None), "unknown");
+    let address = held.local_addr().unwrap();
+    let port = address.port();
+    for endpoint in [address.to_string(), format!("localhost:{port}"), port.to_string()] {
+        assert_eq!(listener(&endpoint, None, None), "occupied");
+        assert_eq!(listener(&endpoint, Some(std::process::id()), None), "unknown");
+    }
 }
 
 #[derive(Default)]
@@ -1052,6 +1056,40 @@ fn format_status(
     out.join("\n")
 }
 
+fn scoped_repair(fix: &str, p: &Paths, executable: &Path) -> Option<String> {
+    let steps = fix.split(" && ")
+        .map(|step| step.strip_prefix("hexu "))
+        .collect::<Option<Vec<_>>>()?;
+    let prefix = p.prefix.to_str()?;
+    let home = p.home.to_str()?;
+    let executable = executable.to_str()?;
+    if cfg!(windows) {
+        let quote = |value: &str| format!("'{}'", value.replace('\'', "''"));
+        let prefix = quote(prefix);
+        let home = quote(home);
+        let executable = quote(executable);
+        let steps = steps.iter()
+            .map(|args| format!("& {executable} {args}"))
+            .collect::<Vec<_>>()
+            .join("; if ($LASTEXITCODE -ne 0) { return }; ");
+        Some(format!(
+            "& {{ $hexuPreviousPrefix = $env:HEXU_PREFIX; $hexuPreviousHome = $env:PASEO_HOME; \
+             try {{ $env:HEXU_PREFIX = {prefix}; $env:PASEO_HOME = {home}; {steps} }} \
+             finally {{ $env:HEXU_PREFIX = $hexuPreviousPrefix; $env:PASEO_HOME = $hexuPreviousHome }} }}"
+        ))
+    } else {
+        let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
+        let script = format!(r#"hexu() {{ "$0" "$@"; }}; {fix}"#);
+        Some(format!(
+            "HEXU_PREFIX={} PASEO_HOME={} sh -c {} {}",
+            quote(prefix),
+            quote(home),
+            quote(&script),
+            quote(executable)
+        ))
+    }
+}
+
 fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
     let mut issues: Vec<_> = cfg.issue.into_iter().collect();
     let bin = p.binary();
@@ -1206,12 +1244,19 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
         msg += "\n";
         msg += &line
     }
-    for f in &findings {
-        msg += &format!("\n{}: {}", f.severity, f.message);
-        if let Some(fix) = &f.fix {
-            msg += &format!("\n  fix: {fix}")
-        }
-    }
+    let executable = env::current_exe().ok();
+    let findings_json = findings
+        .iter()
+        .map(|finding| {
+            let scoped = finding.fix.as_deref().zip(executable.as_deref())
+                .and_then(|(fix, executable)| scoped_repair(fix, p, executable));
+            msg += &format!("\n{}: {}", finding.severity, finding.message);
+            if let Some(fix) = scoped.as_deref().or(finding.fix.as_deref()) {
+                msg += &format!("\n  fix: {fix}");
+            }
+            finding.json(scoped.as_deref())
+        })
+        .collect::<Vec<_>>();
     msg += "\n";
     msg += &computer_use::text(&checks);
     c.emit(
@@ -1226,7 +1271,7 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
             "worker_executable": worker_exe,
             "listener": listener,
             "issues": issues,
-            "findings": findings.iter().map(Finding::json).collect::<Vec<_>>(),
+            "findings": findings_json,
             "computer_use": checks,
         }),
         msg,

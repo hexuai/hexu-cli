@@ -413,12 +413,10 @@ pub fn carry_ui(from: &Path, to: &Path) -> Result {
     let staged = stage.path().join(name);
     fs::copy(&exe, &staged)?;
     files::replace(&staged, &to.join(name))?;
-    for file in [
-        ".hexu-ui-tag",
-        "hexu.desktop",
-        "hexu.png",
-        "hexu-ui-licenses.txt",
-    ] {
+    if let Some(tag) = files::tag(from.join(".hexu-ui-tag")).or_else(|| files::tag(from.join(".hexu-tag"))) {
+        private(&to.join(".hexu-ui-tag"), format!("{tag}\n"))?;
+    }
+    for file in ["hexu.desktop", "hexu.png", "hexu-ui-licenses.txt"] {
         if let Ok(data) = fs::read(from.join(file)) {
             private(&to.join(file), data)?
         }
@@ -553,6 +551,24 @@ pub fn manage(c: &Cli, p: &Paths) -> Result {
     };
     if c.command == "remove" {
         let installed = p.opt.exists();
+        if installed {
+            let releases = p.opt.canonicalize()?;
+            let home_in_releases = match p.home.canonicalize() {
+                Ok(home) => home.starts_with(&releases),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+                Err(err) => return Err(err.into()),
+            };
+            if home_in_releases || p.home.starts_with(&p.opt) {
+                return Err(error(
+                    "conflict",
+                    format!(
+                        "daemon home {} is inside the release directory {}. Removing the releases would delete saved data",
+                        p.home.display(),
+                        p.opt.display(),
+                    ),
+                ));
+            }
+        }
         let mut changed = installed;
         for name in [SERVER, OLD_SERVER, "paseo"] {
             if let Some(t) = p.target(name) {
@@ -574,7 +590,7 @@ pub fn manage(c: &Cli, p: &Paths) -> Result {
         return c.emit(
             json!({"path":p.opt,"changed":changed}),
             if changed {
-                format!("removed {}; ~/.hexu, ~/.paseo and hexu stay", p.opt.display())
+                format!("removed {}. The hexu command and daemon data stay in place.", p.opt.display())
             } else {
                 format!("nothing to remove in {}", p.opt.display())
             },

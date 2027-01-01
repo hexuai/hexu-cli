@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(any(windows, test))]
+mod windows_tasks;
 #[cfg(any(unix, test))]
 fn paseo(s: &str) -> bool {
     let name = s.rsplit('/').next().unwrap_or("");
@@ -1011,22 +1013,7 @@ impl Plan {
                 }
             }
         }
-        if service::query("schtasks.exe", &["/Query", "/FO", "CSV", "/V"])
-            .is_some_and(|tasks| {
-                let own = format!("\\{}\"", service::TASK);
-                tasks.lines().any(|line| line.to_lowercase().contains("paseo") && !line.contains(&own))
-            })
-        {
-            self.finding(
-                "service.windows_scheduled_task",
-                "warning",
-                Path::new(""),
-                "schtasks",
-                "Paseo scheduled task",
-                "Review Task Scheduler.",
-                "",
-            )
-        }
+        windows_tasks::inspect(self);
     }
 }
 #[cfg(test)]

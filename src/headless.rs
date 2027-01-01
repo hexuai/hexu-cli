@@ -100,14 +100,23 @@ fn execute(c: &Cli, p: &Paths, output: &mut impl Write) -> Result<i32> {
         }
         response["agent"].s("id").to_owned()
     } else {
-        let cwd = match c.get("cwd") {
-            Some(path) if !path.is_empty() => resolve(expand(path)),
-            Some(_) => return Err(usage("--cwd must not be empty")),
-            None => env::current_dir()?,
+        let cwd = match (session.remote, c.get("cwd")) {
+            (_, Some(path)) if path.trim().is_empty() => return Err(usage("--cwd must not be empty")),
+            (true, Some(path)) => path.to_owned(),
+            (true, None) => {
+                return Err(usage("specify --cwd on the remote host when creating an agent"));
+            }
+            (false, path) => {
+                let resolved = match path {
+                    Some(path) => resolve(expand(path)),
+                    None => env::current_dir()?,
+                };
+                resolved
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| usage("agent directory must be UTF-8"))?
+            }
         };
-        let cwd = cwd
-            .to_str()
-            .ok_or_else(|| usage("agent directory must be UTF-8"))?;
         let response = exchange(
             &mut session,
             "create_agent_request",
