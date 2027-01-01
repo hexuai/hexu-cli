@@ -1028,7 +1028,7 @@ fn format_status(
         };
         out.push(kv(s, "hexu-ui", &val));
     }
-    let link = p.link("hexud");
+    let link = p.link(p.server());
     let link_val = match target {
         Some(t) => format!("{} -> {}", short_path(&link), short_path(t)),
         None => format!("{} -> {}", short_path(&link), s.yellow("missing")),
@@ -1045,7 +1045,7 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
         let observed = daemon::observe(p)
             .map_err(|e| issues.push(format!("could not read the daemon status: {}", e.message)))
             .ok();
-        for name in ["hexud", "paseo"] {
+        for name in [p.server(), "paseo"] {
             let target = p.target(name);
             if target.as_ref() != Some(b) && !(name == "paseo" && target == Some(PathBuf::new())) {
                 issues.push(format!(
@@ -1319,10 +1319,10 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     } else {
         None
     };
-    let target = p.target("hexud").filter(|p| !p.as_os_str().is_empty());
+    let target = p.target(p.server()).filter(|p| !p.as_os_str().is_empty());
     let ui = updates::installed_ui(p);
     let service = service::status(|| d.as_ref().and_then(|daemon| daemon["running"].as_bool()));
-    let link = p.link("hexud");
+    let link = p.link(p.server());
     let text = format_status(
         Style::detect(),
         p,
@@ -1495,7 +1495,7 @@ mod tests {
             Some(Path::new("/opt/hexu/paseo-0.23.2")),
             Some("v0.23.2-hexu-11"),
             Some("0.23.2"),
-            Some(Path::new("/opt/hexu/current/hexud")),
+            Some(Path::new("/opt/hexu/current/hexu-server")),
             Some(ui),
             &svc,
             Some(&d),
@@ -1518,6 +1518,8 @@ mod tests {
         assert!(out.contains("Log         /home/tester/.paseo/daemon.log (4.0 MB)"));
         assert!(out.contains("Installation ────"));
         assert!(out.contains("Server      v0.23.2-hexu-11 · /opt/hexu/paseo-0.23.2"));
+        let link = p.link("hexu-server");
+        assert!(out.contains(&format!("Link        {} -> /opt/hexu/current/hexu-server", link.display())));
         assert!(out.contains("hexu-ui     hexu-ui-v1.1.14 · /opt/hexu/paseo-0.23.2/hexu-ui"));
         assert!(!out.contains("\x1b["));
     }

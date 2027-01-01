@@ -1,5 +1,5 @@
 PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
-PASEO_BIN=$(command -v hexud 2>/dev/null || command -v paseo 2>/dev/null || true)
+PASEO_BIN=$(command -v hexu-server 2>/dev/null || command -v hexud 2>/dev/null || command -v paseo 2>/dev/null || true)
 HEXU_BIN=$(command -v hexu 2>/dev/null || true)
 PORT=6767
 CONFIG="$HOME/.hexu/server/paseo/config.json"

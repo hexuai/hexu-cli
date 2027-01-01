@@ -274,7 +274,7 @@ fn run(c: &Cli) -> Result<i32> {
         "service" => service::command(c, &p)?,
         "start" | "stop" | "restart" | "reload" => daemon::run(c, &p)?,
         "pair" => {
-            let mut child = Command::new(p.binary().unwrap_or_else(|| "hexud".into()));
+            let mut child = Command::new(p.binary().unwrap_or_else(|| install::SERVER.into()));
             child.arg("pair");
             child.env("PASEO_HOME", &p.home);
             for name in ["home", "host"] {

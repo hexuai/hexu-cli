@@ -261,7 +261,7 @@ fn row(def: &Json, saved: &Json, daemon: &DaemonConfig) -> Result<Json> {
     }
 }
 fn set_remote(c: &Cli, p: &Paths, def: &Json, v: &str) -> Result {
-    let mut cmd = Command::new(p.binary().unwrap_or_else(|| "hexud".into()));
+    let mut cmd = Command::new(p.binary().unwrap_or_else(|| install::SERVER.into()));
     cmd.args(["daemon", "config"]);
     let k = def.s("name");
     let path = def.s("path");

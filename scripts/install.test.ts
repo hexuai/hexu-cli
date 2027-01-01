@@ -891,7 +891,8 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   const existingServer = join(existingHome, ".hexu", "server", "paseo");
   assert.equal(readlinkSync(existingServer), join(existingHome, ".paseo"));
   assert.equal(existsSync(join(existingDone.prefix, "bin", "hexu")), true);
-  assert.equal(existsSync(join(existingDone.prefix, "bin", "hexud")), true);
+  assert.equal(existsSync(join(existingDone.prefix, "bin", "hexu-server")), true);
+  assert.equal(existsSync(join(existingDone.prefix, "bin", "hexud")), false);
   if (realHost === "linux-x64") {
     assert.equal(existsSync(join(existingDone.prefix, "bin", "hexu-ui")), true);
     assert.equal(existsSync(join(existingDone.prefix, "share", "applications", "hexu.desktop")), true);

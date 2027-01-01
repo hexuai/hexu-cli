@@ -6,6 +6,10 @@ use files::{list, tag};
 mod url_handlers;
 /// Why a release is skipped after `hexu rollback`.
 pub const BY_HAND: &str = "left with hexu rollback";
+/// The command that runs the daemon.
+pub const SERVER: &str = "hexu-server";
+/// Its former name. An existing link stays for services and scripts that use it.
+pub const OLD_SERVER: &str = "hexud";
 pub const UI_MARK: &str = "X-hexu-Managed=true";
 pub fn release_bin(dir: &Path) -> Option<PathBuf> {
     ["hexu-server", "hexud", "paseo"]
@@ -121,13 +125,19 @@ impl Paths {
             });
         Some(target.unwrap_or_default())
     }
+    /// The link of the daemon. Installations that only updated `hexu` have the former one.
+    pub fn server(&self) -> &'static str {
+        let old = self.target(SERVER).is_none()
+            && self.target(OLD_SERVER).is_some_and(|t| !t.as_os_str().is_empty());
+        if old { OLD_SERVER } else { SERVER }
+    }
     pub fn check_link(&self) -> Result {
-        if self.target("hexud") == Some(PathBuf::new()) {
+        if self.target(SERVER) == Some(PathBuf::new()) {
             return Err(error(
                 "conflict",
                 format!(
                     "{} exists and is not a hexu link",
-                    self.link("hexud").display()
+                    self.link(SERVER).display()
                 ),
             )
             .hint("move it away first"));
@@ -137,15 +147,17 @@ impl Paths {
     pub fn link_paseo(&self) -> Result<bool> {
         let binary = self.required()?;
         let mut changed = false;
-        for name in ["hexud", "paseo"] {
+        for name in [SERVER, OLD_SERVER, "paseo"] {
             let link = self.link(name);
             match self.target(name) {
                 Some(t) if t == binary => continue,
+                None if name == OLD_SERVER => continue,
+                Some(t) if name == OLD_SERVER && t.as_os_str().is_empty() => continue,
                 Some(t) if t.as_os_str().is_empty() => {
                     warn(format!(
                         "left {}, not a hexu link; the installed hexu-server is {}",
                         link.display(),
-                        self.link("hexud").display()
+                        self.link(SERVER).display()
                     ));
                     continue;
                 }
@@ -542,7 +554,7 @@ pub fn manage(c: &Cli, p: &Paths) -> Result {
     if c.command == "remove" {
         let installed = p.opt.exists();
         let mut changed = installed;
-        for name in ["hexud", "paseo"] {
+        for name in [SERVER, OLD_SERVER, "paseo"] {
             if let Some(t) = p.target(name) {
                 if t.as_os_str().is_empty() {
                     warn(format!(

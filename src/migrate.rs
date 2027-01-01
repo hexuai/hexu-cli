@@ -594,11 +594,17 @@ impl Plan {
                 "hexu install",
             )
         }
-        for name in ["hexud", "paseo"] {
-            let primary = name == "hexud";
+        for name in [install::SERVER, install::OLD_SERVER, "paseo"] {
+            let primary = name == install::SERVER;
             let path = p.link(name);
             let display = path.display();
             let current = p.target(name);
+            // Services may still use an earlier link of hexu. Nothing needs a new one.
+            if name == install::OLD_SERVER
+                && current.as_ref().is_none_or(|t| t.as_os_str().is_empty())
+            {
+                continue;
+            }
             let target = p.binary();
             if current == target {
                 continue;
@@ -637,7 +643,7 @@ impl Plan {
                 )
             } else if !primary {
                 format!(
-                    "Linking {display} to {destination} lets \"paseo\" run hexu-server."
+                    "Linking {display} to {destination} lets \"{name}\" run hexu-server."
                 )
             } else {
                 format!("Expected {display} to point to {destination}.")
