@@ -90,7 +90,10 @@ fn select(repo: &Repo, cfg: &Json, id: Option<&str>) -> Result<Json> {
         .filter(|m| id.is_none_or(|id| m["id"] == id));
     let item = matches
         .next()
-        .ok_or_else(|| error("not_found", "no matching plugin found"))?;
+        .ok_or_else(|| {
+            error("not_found", "no matching plugin found")
+                .hint("list the plugins of a source with: hexu plugin discover <source>")
+        })?;
     if matches.next().is_some() {
         return Err(usage(
             "multiple plugins match, select one with --plugin ID or --path DIR",
@@ -188,18 +191,20 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         let lines = plugins
             .iter()
             .map(|m| {
-                format!(
-                    "{}  {}  {}  {}{}",
+                let installed = if m.yes("installed") {
+                    "installed"
+                } else {
+                    ""
+                };
+                [
                     m.s("id"),
                     m.s("name"),
                     m.s("relativePath"),
                     m.s("adapter"),
-                    if m.yes("installed") {
-                        "  installed"
-                    } else {
-                        ""
-                    }
-                )
+                    installed,
+                ]
+                .map(String::from)
+                .to_vec()
             })
             .collect::<Vec<_>>();
         return c.emit(
@@ -207,7 +212,7 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             if lines.is_empty() {
                 "no plugins found".into()
             } else {
-                lines.join("\n")
+                term::columns(lines)
             },
         );
     }
@@ -218,11 +223,11 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             check_id(id)?;
             let info = json_file(records.join(id).join("source.json"));
             let enabled = entry["enabled"] != false;
-            lines.push(format!(
-                "{id}  {}  {}",
-                if enabled { "enabled" } else { "disabled" },
-                entry.s("path")
-            ));
+            lines.push(vec![
+                id.clone(),
+                if enabled { "enabled" } else { "disabled" }.into(),
+                entry.s("path").into(),
+            ]);
             items.push(json!({"id":id,"enabled":enabled,"path":entry["path"],"source":info["source"],"relativePath":info["relativePath"],"linked":info.yes("linked")}));
         }
         return c.emit(
@@ -230,7 +235,7 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             if lines.is_empty() {
                 "no configured plugins".into()
             } else {
-                lines.join("\n")
+                term::columns(lines)
             },
         );
     }

@@ -170,10 +170,15 @@ fn opts(args: &[Json]) -> String {
                 };
                 (
                     format!("{short}{}{suffix}", name(j)),
-                    j.s("description").into(),
+                    j.s("description").to_owned() + &default(j),
                 )
             }),
     )
+}
+fn default(arg: &Json) -> String {
+    arg["default"]
+        .as_str()
+        .map_or(String::new(), |v| format!(" (default: {v})"))
 }
 fn title(c: &Json) -> &str {
     c.s("description")
@@ -234,6 +239,7 @@ fn help(words: &[String], p: &Paths) -> Result<String> {
                 if j["enum"].is_array() {
                     d += &format!(": {}", strings(j.arr("enum")).join(", "))
                 }
+                d += &default(j);
                 (name(j).into(), d)
             }),
     );

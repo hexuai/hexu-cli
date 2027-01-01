@@ -297,7 +297,7 @@ fn write_unit(p: &Paths, path: &Path, force: bool) -> Result {
                     return Err(error(
                         "io",
                         format!(
-                            "Failed to restore the unit from {}: {e}",
+                            "could not restore the unit from {}: {e}",
                             folder.keep().display()
                         ),
                     ));

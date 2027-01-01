@@ -94,7 +94,7 @@ impl Source {
                     }
                 })?;
                 if !output.status.success() {
-                    return Err(error("io", "Git could not clone the skill source")
+                    return Err(error("io", "could not clone the skill source")
                         .hint("check that the repository and credentials are accessible"));
                 }
                 let name = url

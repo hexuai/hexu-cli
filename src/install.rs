@@ -555,13 +555,11 @@ pub fn manage(c: &Cli, p: &Paths) -> Result {
                         ""
                     },
                 ]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ")
+                .map(String::from)
+                .to_vec()
             })
-            .collect::<Vec<_>>()
-            .join("\n");
+            .collect();
+        let text = term::columns(text);
         return c.emit(
             json!({"items":items}),
             if text.is_empty() {

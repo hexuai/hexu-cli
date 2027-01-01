@@ -192,7 +192,7 @@ fn the_schema_lists_every_output_field() {
     }
 }
 #[test]
-fn plugin_commands_answer_to_both_group_names() {
+fn group_aliases_and_defaults_appear_in_help() {
     let f = Fixture::new();
     assert_eq!(
         f.data(&["plugins", "list"]),
@@ -208,6 +208,8 @@ fn plugin_commands_answer_to_both_group_names() {
             assert!(help.contains(&format!("hexu {name}")), "{help}");
         }
     }
+    let help = String::from_utf8(f.run(&["help", "logs"]).stdout).unwrap();
+    assert!(help.contains("number of recent lines (default: 100)"), "{help}");
     let e = command_error(f.run(&["service", "bogus"]), 2);
     assert_eq!(e["message"], "unknown service action \"bogus\"");
     assert_eq!(e["hint"], "actions: status, install, enable, disable, start, stop, restart, remove, uninstall");

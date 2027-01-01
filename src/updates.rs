@@ -208,10 +208,8 @@ impl Net {
             .map(|(_, s)| s.to_string())
             .filter(|t| safe(t))
             .ok_or_else(|| {
-                error(
-                    "not_found",
-                    format!("{url}: no release found (HTTP {})", r.status().as_u16()),
-                )
+                error("not_found", format!("no release found for {repo}"))
+                    .hint(format!("see: {}/{repo}/releases", base()))
             })
     }
 }
