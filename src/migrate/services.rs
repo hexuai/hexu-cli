@@ -212,6 +212,72 @@ fn launchd(body: &str, target: &str) -> Option<String> {
     }
     modified.then_some(text)
 }
+/// Writes the name of hexu for the shared home into services that use another one.
+#[cfg(any(unix, test))]
+struct Rehome {
+    names: Vec<PathBuf>,
+    home: PathBuf,
+}
+#[cfg(any(unix, test))]
+impl Rehome {
+    #[cfg(unix)]
+    fn new(c: &Cli, p: &Paths) -> Self {
+        let layout = Layout::new(&home());
+        let fixing = (c.has("fix") || c.has("apply")) && !c.has("dry-run");
+        // An inspection shows the name that the first fix creates.
+        let usable = p.home == layout.current()
+            && (layout.home.is_dir() || !fixing && c.get("home").is_none());
+        Self {
+            names: if usable { layout.aliases() } else { vec![] },
+            home: layout.home,
+        }
+    }
+    #[cfg(any(target_os = "linux", test))]
+    fn exec(&self, exec: &str) -> String {
+        for (at, flag) in exec.match_indices("--home") {
+            let rest = exec[at + flag.len()..].trim_start_matches(['"', '\'', '=', ' ', '\t']);
+            let start = exec.len() - rest.len();
+            for name in &self.names {
+                let short = name.strip_prefix(home()).map(|tail| format!("%h/{}", tail.display()));
+                let Some(tail) = [name.display().to_string()]
+                    .into_iter()
+                    .chain(short)
+                    .find_map(|name| rest.strip_prefix(&*name))
+                    .map(|tail| tail.strip_prefix('/').unwrap_or(tail))
+                    .filter(|tail| tail.is_empty() || tail.starts_with([' ', '\t', '"', '\'']))
+                else {
+                    continue;
+                };
+                let mut to = service::unit_home(&self.home);
+                if exec[..start].ends_with(['"', '\'']) {
+                    to = to.trim_matches('"').into()
+                }
+                return format!("{}{to}{tail}", &exec[..start]);
+            }
+        }
+        exec.into()
+    }
+    #[cfg(target_os = "linux")]
+    fn unit(&self, body: &str) -> String {
+        let line = |line: &str| {
+            for name in ["ExecStart", "ExecReload"] {
+                if let Some(exec) = field(line, name) {
+                    let new = self.exec(exec);
+                    return if new == exec { format!("{line}\n") } else { format!("{name}={new}\n") };
+                }
+            }
+            format!("{line}\n")
+        };
+        body.lines().map(line).collect()
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn plist(&self, body: String) -> String {
+        let value = |path: &Path| format!("<string>{}</string>", service::xml(&path.to_string_lossy()));
+        self.names
+            .iter()
+            .fold(body, |body, name| body.replace(&value(name), &value(&self.home)))
+    }
+}
 #[cfg(target_os = "linux")]
 use service::field;
 #[cfg(target_os = "linux")]
@@ -380,6 +446,7 @@ impl Plan {
             .flatten()
             .cloned();
         let target = service::target(p);
+        let rehome = Rehome::new(c, p);
         let mut enabled = vec![];
         let systemd = Path::new("/run/systemd/system").exists();
         for name in &units {
@@ -401,7 +468,7 @@ impl Plan {
                         exec = v.into()
                     }
                     if let Some(v) = field(line, "ExecReload") {
-                        reload = rewrite(v, &target)
+                        reload = rewrite(v, &target).map(|v| rehome.exec(&v))
                     }
                     if let Some(v) = field(line, "KillMode") {
                         kill = v == "process"
@@ -439,7 +506,7 @@ impl Plan {
             if setting == "enabled" {
                 enabled.push(name.as_str())
             }
-            let rewritten = rewrite(&exec, &target);
+            let rewritten = rewrite(&exec, &target).map(|v| rehome.exec(&v));
             let own = name == service::UNIT;
             if source.as_ref() == Some(name) {
                 let can_fix = rewritten.is_some() && p.binary().is_some();
@@ -454,8 +521,11 @@ impl Plan {
                     if rewritten.is_some() { "" } else { &by_hand },
                 );
                 if can_fix {
-                    let takeover =
+                    let mut takeover =
                         Takeover::new(name, &paths, &target, setting == "enabled", kill);
+                    for (_, body) in &mut takeover.files {
+                        *body = rehome.unit(body)
+                    }
                     let local = takeover.obsolete && unit.starts_with(root) && !unit.is_symlink();
                     self.fix(
                         &format!("service.take_over_{}", key(name)),
@@ -505,7 +575,10 @@ impl Plan {
                     &source_path,
                     "systemd-user",
                     format!("{name} needs migration"),
-                    format!("{active}, {setting}. Current ExecStart={exec}. Expected ExecStart={target} and KillMode=process."),
+                    format!(
+                        "{active}, {setting}. Current ExecStart={exec}. Expected ExecStart={} and KillMode=process.",
+                        rewritten.as_deref().unwrap_or(&target)
+                    ),
                     "",
                 );
                 if (!stale || rewritten.is_some() && p.binary().is_some())
@@ -527,7 +600,7 @@ impl Plan {
                         }
                         s
                     } else {
-                        systemd_content(&orig, &target, !kill)
+                        rehome.unit(&systemd_content(&orig, &target, !kill))
                     };
                     if content != orig {
                         self.fix(
@@ -811,7 +884,8 @@ impl Plan {
         }
     }
     #[cfg(target_os = "macos")]
-    pub(super) fn services(&mut self, _c: &Cli, p: &Paths) {
+    pub(super) fn services(&mut self, c: &Cli, p: &Paths) {
+        let rehome = Rehome::new(c, p);
         let user = home().join("Library/LaunchAgents");
         for dir in [
             user.clone(),
@@ -820,7 +894,8 @@ impl Plan {
         ] {
             for path in list(&dir) {
                 let name = path.file_name().unwrap().to_string_lossy();
-                if !name.ends_with(".plist") || !name.to_lowercase().contains("paseo") {
+                let own = dir == user && *name == format!("{}.plist", service::LABEL);
+                if !own && (!name.ends_with(".plist") || !name.to_lowercase().contains("paseo")) {
                     continue;
                 }
                 if dir != user {
@@ -858,7 +933,7 @@ impl Plan {
                             true,
                             Fix::Relabel(
                                 own.clone(),
-                                new.replace("sh.paseo.turbopaseo", service::LABEL),
+                                rehome.plist(new.replace("sh.paseo.turbopaseo", service::LABEL)),
                             ),
                         );
                         self.manual(&format!(
@@ -868,15 +943,16 @@ impl Plan {
                     }
                     continue;
                 }
-                if let Some(new) =
-                    launchd(&raw, &p.link("hexud").display().to_string()).filter(|s| s != &raw)
+                if let Some(new) = launchd(&raw, &p.link("hexud").display().to_string())
+                    .map(|new| rehome.plist(new))
+                    .filter(|s| s != &raw)
                 {
                     self.finding(
                         "service.stale_launchd_agent",
                         "warning",
                         &path,
                         "launchd-user",
-                        "LaunchAgent points at another installation",
+                        "LaunchAgent names another program or home",
                         "Reload after migration.",
                         "",
                     );
@@ -955,6 +1031,32 @@ mod tests {
         assert_eq!(
             rewrite("/bin/zsh -ilc \"exec paseo daemon run\"", "/hexu").unwrap(),
             "/bin/zsh -ilc \"exec /hexu daemon run\""
+        );
+    }
+    #[test]
+    fn services_name_the_home_as_hexu_does() {
+        let user = home();
+        let rehome = Rehome {
+            names: vec![user.join(".paseo"), user.join(".hexu/paseo")],
+            home: user.join(".hexu/server/paseo"),
+        };
+        let new = "%h/.hexu/server/paseo";
+        for (old, want) in [
+            ("hexud daemon run --home %h/.paseo", format!("hexud daemon run --home {new}")),
+            ("hexud daemon run --home=%h/.hexu/paseo/ --x", format!("hexud daemon run --home={new} --x")),
+            (r#""hexud" "--home" "%h/.paseo" "--x""#, format!(r#""hexud" "--home" "{new}" "--x""#)),
+            ("sh -c 'exec hexud --home %h/.paseo'", format!("sh -c 'exec hexud --home {new}'")),
+            ("hexud --home %h/.paseo-test", "hexud --home %h/.paseo-test".into()),
+            ("hexud --home /srv/paseo", "hexud --home /srv/paseo".into()),
+            ("hexud daemon run", "hexud daemon run".into()),
+        ] {
+            assert_eq!(rehome.exec(old), want);
+        }
+        let full = format!("hexud --home {}", user.join(".paseo").display());
+        assert_eq!(rehome.exec(&full), format!("hexud --home {new}"));
+        assert_eq!(
+            rehome.plist(format!("<string>{}</string>", user.join(".paseo").display())),
+            format!("<string>{}</string>", rehome.home.display())
         );
     }
     #[test]

@@ -2,8 +2,10 @@ PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 PASEO_BIN=$(command -v hexud 2>/dev/null || command -v paseo 2>/dev/null || true)
 HEXU_BIN=$(command -v hexu 2>/dev/null || true)
 PORT=6767
-if [ -f "$HOME/.paseo/config.json" ]; then
-  CFG_PORT=$(sed -n 's/.*"listen"[[:space:]]*:[[:space:]]*"[^"]*:\([0-9][0-9]*\)".*/\1/p' "$HOME/.paseo/config.json" | head -n 1)
+CONFIG="$HOME/.hexu/server/paseo/config.json"
+[ -f "$CONFIG" ] || CONFIG="$HOME/.paseo/config.json"
+if [ -f "$CONFIG" ]; then
+  CFG_PORT=$(sed -n 's/.*"listen"[[:space:]]*:[[:space:]]*"[^"]*:\([0-9][0-9]*\)".*/\1/p' "$CONFIG" | head -n 1)
   [ -n "$CFG_PORT" ] && PORT="$CFG_PORT"
 fi
 HEALTH=""

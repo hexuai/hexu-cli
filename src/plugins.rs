@@ -82,9 +82,16 @@ pub fn adopt_turbopaseo(home: &Path) -> Result {
             }
         }
         fs::rename(&old, &new)?;
+        // hexu-ui reads the shared home under the name of upstream Paseo.
+        let layout = Layout::new(&crate::home());
+        let named = if home == layout.home && layout.shared() {
+            layout.upstream.join("plugins").join(UI_ROOT)
+        } else {
+            new.clone()
+        };
         let moves = ids
             .into_iter()
-            .map(|id| (id.clone(), old.join(&id), new.join(&id)))
+            .map(|id| (id.clone(), old.join(&id), named.join(&id)))
             .collect::<Vec<_>>();
         if config.exists()
             && let Err(e) = merge_plugin_config(&config, &[], &moves, &[], false, || {})
@@ -177,7 +184,7 @@ fn bundle_version(dir: &Path) -> u64 {
 }
 
 /// Computes the exact digest format written by hexu-ui's `manager/bundle.rs` so `hexu` can verify
-/// whether `~/.paseo/plugins/.hexu-ui/<id>` is an unmodified hexu-ui-bundled copy.
+/// whether `<home>/plugins/.hexu-ui/<id>` is an unmodified hexu-ui-bundled copy.
 fn hexu_ui_bundle_digest(root: &Path) -> io::Result<String> {
     fn visit(dir: &Path, prefix: &str, hash: &mut Sha256) -> io::Result<()> {
         let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
@@ -463,12 +470,12 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
         let entry = &cfg["plugins"][&id];
         let points = entry["path"]
             .as_str()
-            .is_some_and(|s| !s.is_empty() && resolve(s) == target);
+            .is_some_and(|s| !s.is_empty() && located(s) == target);
         let hexu_ui_target = hexu_ui_root.join(&id);
         let points_hexu_ui = entry["source"] == "directory"
             && entry["path"]
                 .as_str()
-                .is_some_and(|s| !s.is_empty() && resolve(s) == hexu_ui_target);
+                .is_some_and(|s| !s.is_empty() && located(s) == hexu_ui_target);
         let hexu_ui_bundle = if points_hexu_ui && managed.get(&id).is_none() && (!present || (dir(&target) && marker.is_file())) {
             intact_hexu_ui_bundle_version(&hexu_ui_target, &id)
         } else {
@@ -495,12 +502,12 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
                 }
                 let old_points = old_entry["path"]
                     .as_str()
-                    .is_some_and(|s| !s.is_empty() && resolve(s) == old_target);
+                    .is_some_and(|s| !s.is_empty() && located(s) == old_target);
                 let old_hexu_ui_target = hexu_ui_root.join(old_id);
                 let old_points_hexu_ui = old_entry["source"] == "directory"
                     && old_entry["path"]
                         .as_str()
-                        .is_some_and(|s| !s.is_empty() && resolve(s) == old_hexu_ui_target);
+                        .is_some_and(|s| !s.is_empty() && located(s) == old_hexu_ui_target);
                 let old_hexu_ui_bundle = if old_points_hexu_ui
                     && !old_managed
                     && (!old_present || (dir(&old_target) && old_marker.is_file()))
@@ -647,13 +654,22 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
         };
         data[category].as_array_mut().unwrap().push(json!(id));
     }
-    if !entries.is_empty() || !path_migrations.is_empty() || !key_migrations.is_empty() {
+    let installed =
+        !entries.is_empty() || !path_migrations.is_empty() || !key_migrations.is_empty();
+    if !bad && p.home == Layout::new(&home()).home {
+        for rename in renamed(&cfg, &root) {
+            if !path_migrations.iter().any(|(id, ..)| *id == rename.0) {
+                path_migrations.push(rename)
+            }
+        }
+    }
+    if installed || !path_migrations.is_empty() {
         merge_plugin_config(
             &config,
             &entries,
             &path_migrations,
             &key_migrations,
-            cfg.get("pluginsEnabled").is_none(),
+            installed && cfg.get("pluginsEnabled").is_none(),
             || {},
         )?;
     }
@@ -665,6 +681,26 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
     }
     data["changed"] = json!(!data.arr("seeded").is_empty() || !data.arr("updated").is_empty());
     Ok(data)
+}
+/// The absolute path of a plugin, by the name that hexu uses for its home.
+fn located(path: &str) -> PathBuf {
+    Layout::new(&home()).rebase(&resolve(path))
+}
+/// Plugins whose path names the shared home as upstream Paseo does. Those of hexu-ui stay, because it
+/// updates only the exact path it wrote.
+fn renamed(cfg: &Json, root: &Path) -> Vec<(String, PathBuf, PathBuf)> {
+    cfg["plugins"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, entry)| entry["source"] == "directory")
+        .filter_map(|(id, entry)| {
+            let old = resolve(entry["path"].as_str().filter(|s| !s.is_empty())?);
+            let new = located(entry.s("path"));
+            (new != old && new.starts_with(root) && !new.starts_with(root.join(UI_ROOT)))
+                .then(|| (id.clone(), new.clone(), new))
+        })
+        .collect()
 }
 fn config_snapshot(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
@@ -719,7 +755,7 @@ fn merge_plugin_config(
                 && existing
                     .get("path")
                     .and_then(Json::as_str)
-                    .is_some_and(|s| resolve(s) == *old_path)
+                    .is_some_and(|s| located(s) == *old_path)
             {
                 existing.insert("path".into(), json!(new_path));
             }
@@ -732,7 +768,7 @@ fn merge_plugin_config(
                     && existing
                         .get("path")
                         .and_then(Json::as_str)
-                        .is_some_and(|s| resolve(s) == *old_path)
+                        .is_some_and(|s| located(s) == *old_path)
                 {
                     if let Some(enabled_val) = existing.get("enabled") {
                         preserved_enabled = enabled_val.clone();

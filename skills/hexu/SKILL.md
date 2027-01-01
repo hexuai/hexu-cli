@@ -195,7 +195,7 @@ Attached subagents start with a durable subscription, including across hosts. `s
 
 ## CLI semantics and Paseo compatibility
 
-Hexu shares `~/.paseo` through `~/.hexu/paseo` and keeps Paseo CLI semantics:
+Hexu's home `~/.hexu/server/paseo` and `~/.paseo` are one folder. Hexu keeps Paseo CLI semantics:
 
 ```bash
 hexu status --json

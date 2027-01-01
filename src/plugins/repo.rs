@@ -171,6 +171,11 @@ fn publish(
     result
 }
 
+/// A configured path as shown and compared. A relative one depends on the daemon, so it stays.
+fn place(path: &str) -> PathBuf {
+    if Path::new(path).is_absolute() { located(path) } else { path.into() }
+}
+
 fn read_config(path: &Path) -> Result<(Option<Vec<u8>>, Json)> {
     let bytes = config_snapshot(path)?;
     let cfg = parse_config(bytes.as_deref());
@@ -223,12 +228,13 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             check_id(id)?;
             let info = json_file(records.join(id).join("source.json"));
             let enabled = entry["enabled"] != false;
+            let path = entry["path"].as_str().map(place);
             lines.push(vec![
                 id.clone(),
                 if enabled { "enabled" } else { "disabled" }.into(),
-                entry.s("path").into(),
+                path.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
             ]);
-            items.push(json!({"id":id,"enabled":enabled,"path":entry["path"],"source":info["source"],"relativePath":info["relativePath"],"linked":info.yes("linked")}));
+            items.push(json!({"id":id,"enabled":enabled,"path":path,"source":info["source"],"relativePath":info["relativePath"],"linked":info.yes("linked")}));
         }
         return c.emit(
             json!({"plugins":items}),
@@ -305,7 +311,8 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         return Err(error("conflict", "installation changed during operation"));
     }
     let configured = &cfg["plugins"][id];
-    if !configured.is_null() && (old["id"] != id || old["path"] != configured["path"] || stage) {
+    let moved = old["path"].as_str().map(place) != configured["path"].as_str().map(place);
+    if !configured.is_null() && (old["id"] != id || moved || stage) {
         return Err(error("conflict", "plugin ID is already configured"));
     }
     if old["id"] != id && exists(&target) {
