@@ -1,0 +1,127 @@
+name: hexu-cli CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hexu-cli-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_DEV_CODEGEN_UNITS: '256'
+  CARGO_PROFILE_TEST_CODEGEN_UNITS: '256'
+  CARGO_INCREMENTAL: '1'
+
+jobs:
+  check:
+    name: Check (${{ matrix.label }})
+    runs-on: ${{ vars.HEXU_SORTIE_RUNNER == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","sortie"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            label: Linux x64
+          - host: windows-x64
+            label: Windows x64
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          repository: maci0/hexu-paseo
+          path: ../hexu-paseo
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.host == 'linux-x64'
+        with:
+          node-version: '24.22.3'
+      - uses: ./.github/actions/cross-rust
+        if: matrix.host == 'windows-x64'
+        with:
+          target: x86_64-pc-windows-msvc
+      - name: Prepare Rust
+        if: matrix.host == 'linux-x64'
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+      - uses: ./.github/actions/cargo-cache
+        with:
+          crate: hexu-cli
+          lock-hash: ${{ hashFiles('Cargo.lock') }}
+      - name: Use persistent target cache (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          dir="$HOME/.cache/hexu-ci/target/hexu-cli-ci-${{ matrix.host }}"
+          mkdir -p "$dir"
+          printf 'CARGO_TARGET_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+      - name: Test Linux x64
+        if: matrix.host == 'linux-x64'
+        env:
+          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+        run: |
+          cargo test --locked
+          cargo test --manifest-path installer/Cargo.toml --locked
+          cargo build --locked --bin hexu
+          target_dir="${CARGO_TARGET_DIR:-target}"
+          python3 scripts/hexu-check.py "$target_dir/debug/hexu"
+          node --test scripts/install.test.ts
+      - name: Cross-check Windows x64 (CLI + installer)
+        if: matrix.host == 'windows-x64'
+        env:
+          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+        run: |
+          cargo xwin test --locked --no-run --target x86_64-pc-windows-msvc
+          cargo xwin check --manifest-path installer/Cargo.toml --locked --bins --target x86_64-pc-windows-msvc
+
+  check-macos:
+    name: Cross-check macOS (${{ matrix.label }})
+    runs-on: ${{ vars.HEXU_SORTIE_RUNNER == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","sortie"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: arm64
+            target: aarch64-apple-darwin
+          - label: x64
+            target: x86_64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/builds/sdk-free
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          repository: maci0/hexu-paseo
+          path: ../hexu-paseo
+          persist-credentials: false
+      - uses: ./.github/actions/macos-cross
+        with:
+          target: ${{ env.TARGET }}
+      - uses: ./.github/actions/cargo-cache
+        with:
+          crate: hexu-cli
+          lock-hash: ${{ hashFiles('Cargo.lock') }}
+      - name: Use persistent target cache (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          dir="$HOME/.cache/hexu-ci/target/hexu-cli-macos-${{ matrix.label }}"
+          mkdir -p "$dir"
+          printf 'CARGO_TARGET_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+      - name: Compile macOS tests
+        env:
+          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+        run: bash scripts/macos-cross-build.sh hexu "$TARGET" check

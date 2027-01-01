@@ -1,0 +1,3925 @@
+{
+  "clispec": "0.2",
+  "name": "hexu",
+  "version": "",
+  "description": "Installs and runs hexud, hexu's background service. It is experimental and currently runs Paseo.",
+  "output": {
+    "tty": "text",
+    "piped": "json"
+  },
+  "command_layout": "flat",
+  "global_args": [
+    {
+      "name": "--output",
+      "short": "-o",
+      "type": "string",
+      "enum": [
+        "auto",
+        "text",
+        "json"
+      ],
+      "default": "auto",
+      "description": "output format; auto is text in a terminal and JSON otherwise"
+    },
+    {
+      "name": "--json",
+      "type": "boolean",
+      "default": false,
+      "description": "same as --output json"
+    },
+    {
+      "name": "--quiet",
+      "short": "-q",
+      "type": "boolean",
+      "default": false,
+      "description": "suppress progress messages"
+    },
+    {
+      "name": "--help",
+      "short": "-h",
+      "type": "boolean",
+      "default": false,
+      "description": "show help"
+    },
+    {
+      "name": "--version",
+      "type": "boolean",
+      "default": false,
+      "description": "show the version of hexu"
+    }
+  ],
+  "commands": [
+    {
+      "name": "install",
+      "description": "Install the latest release, or a local build. Installs the native CLI as hexud, seeds bundled plugins in PASEO_HOME/plugins on fresh or hexu-managed homes (leaving unmigrated existing Paseo homes untouched until you run hexu migrate or hexu plugins sync), and on Linux x64 and Windows x64 installs the hexu-ui desktop client. Pass --appimage on Linux x64 to install hexu-ui as an AppImage. A local build needs its .sha256 file beside it and is always installed, with the hexu-ui beside it if there is one.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "file",
+          "type": "path",
+          "description": "hexud from make dist"
+        },
+        {
+          "name": "--appimage",
+          "type": "boolean",
+          "description": "use the Linux x64 AppImage instead of the raw hexu-ui binary"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "unavailable",
+        "timeout",
+        "checksum",
+        "conflict",
+        "io",
+        "locked",
+        "unsupported",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "tag",
+          "type": "string"
+        },
+        {
+          "name": "hexu_ui_tag",
+          "type": "string",
+          "nullable": true,
+          "description": "release tag installed for hexu-ui when remote"
+        },
+        {
+          "name": "path",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu install",
+        "hexu install --appimage",
+        "hexu install dist/hexud-linux-x64"
+      ]
+    },
+    {
+      "name": "update",
+      "aliases": [
+        "upgrade"
+      ],
+      "description": "Update hexu, hexud and hexu-ui to the latest releases. Resolves hexu (hexu-v*), hexud (v*-hexu-*) and hexu-ui (hexu-ui-v*) independently. Pass --check to inspect available updates without installing, --only to update one component (ui, daemon, hexu, hexud, or hexu-ui), --apply to switch a running daemon (can interrupt active agents), or --appimage on Linux x64 to use the AppImage. Run hexu reload or hexu restart to switch a running daemon to the installed release.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--check",
+          "type": "boolean",
+          "description": "check for available updates without installing"
+        },
+        {
+          "name": "--only",
+          "type": "string",
+          "enum": [
+            "hexu",
+            "hexud",
+            "hexu-ui",
+            "daemon",
+            "ui"
+          ],
+          "description": "update only one component (daemon aliases hexud; ui aliases hexu-ui)"
+        },
+        {
+          "name": "--only-hexu",
+          "type": "boolean",
+          "description": "update only hexu"
+        },
+        {
+          "name": "--only-ui",
+          "type": "boolean",
+          "description": "update only hexu-ui"
+        },
+        {
+          "name": "--only-daemon",
+          "type": "boolean",
+          "description": "update only hexud"
+        },
+        {
+          "name": "--appimage",
+          "type": "boolean",
+          "description": "use the Linux x64 AppImage instead of the raw hexu-ui binary"
+        },
+        {
+          "name": "--apply",
+          "type": "boolean",
+          "description": "switch a running local daemon to the updated release (can interrupt active agents)"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "unavailable",
+        "timeout",
+        "checksum",
+        "conflict",
+        "io",
+        "locked",
+        "unsupported",
+        "daemon",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "tag",
+          "type": "string"
+        },
+        {
+          "name": "hexu_tag",
+          "type": "string",
+          "nullable": true,
+          "description": "latest standalone hexu release for this host"
+        },
+        {
+          "name": "hexu_ui_tag",
+          "type": "string",
+          "nullable": true,
+          "description": "latest resolved release tag for hexu-ui"
+        },
+        {
+          "name": "hexu_version",
+          "type": "string",
+          "description": "installed CLI version with --check"
+        },
+        {
+          "name": "hexu_update_available",
+          "type": "boolean",
+          "description": "CLI update available with --check"
+        },
+        {
+          "name": "paseo_update_available",
+          "type": "boolean",
+          "description": "daemon update available with --check"
+        },
+        {
+          "name": "hexu_ui_update_available",
+          "type": "boolean",
+          "description": "desktop update available with --check"
+        },
+        {
+          "name": "update_available",
+          "type": "boolean",
+          "description": "any requested update available with --check"
+        },
+        {
+          "name": "skipped",
+          "type": "object",
+          "description": "releases left out for hexu, hexud and hexu-ui with --check, each with tag, restored, reason and at, or null"
+        },
+        {
+          "name": "hexu_changed",
+          "type": "boolean"
+        },
+        {
+          "name": "paseo_changed",
+          "type": "boolean"
+        },
+        {
+          "name": "hexu_ui_changed",
+          "type": "boolean"
+        },
+        {
+          "name": "daemon_applied",
+          "type": "boolean",
+          "description": "whether a running daemon was handed over to the update"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu update",
+        "hexu update --apply",
+        "hexu update --check",
+        "hexu update --only-hexu",
+        "hexu update --only ui",
+        "hexu update --only daemon",
+        "hexu update --only hexu-ui",
+        "hexu update --appimage"
+      ]
+    },
+    {
+      "name": "remove",
+      "description": "Delete the installed Paseo and hexu-ui, and their links. ~/.paseo, hexu and its settings stay. A running daemon keeps running; stop it first with: hexu stop",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [],
+      "errors": [
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "path",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu remove"
+      ]
+    },
+    {
+      "name": "pair",
+      "description": "Show the daemon pairing QR code and link. Anyone with the QR code or link can access the daemon. Choose either --home or --host. Use --relay only if you want to enable relay pairing.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        },
+        {
+          "name": "--relay",
+          "type": "boolean",
+          "description": "enable relay pairing without prompting"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "io",
+        "daemon",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "relayEnabled",
+          "type": "boolean"
+        },
+        {
+          "name": "url",
+          "type": "string"
+        },
+        {
+          "name": "qr",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "connectionUri",
+          "type": "string",
+          "nullable": true
+        }
+      ],
+      "examples": [
+        "hexu pair",
+        "hexu pair --relay",
+        "hexu pair --host localhost:6779 --json"
+      ]
+    },
+    {
+      "name": "status",
+      "description": "Show what is installed, daemon uptime, health, resources and limits. Text output lists unavailable features when the local daemon runs Standard Paseo.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "daemon",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "hexu_version",
+          "type": "string"
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "nullable": true,
+          "description": "null when Paseo is not installed"
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "nullable": true,
+          "description": "installed Paseo package version"
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "link",
+          "type": "string",
+          "description": "command that hexu manages"
+        },
+        {
+          "name": "link_target",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "hexu_ui_tag",
+          "type": "string",
+          "nullable": true,
+          "description": "installed hexu-ui release"
+        },
+        {
+          "name": "hexu_ui",
+          "type": "string",
+          "nullable": true,
+          "description": "installed desktop client"
+        },
+        {
+          "name": "home",
+          "type": "string",
+          "description": "selected Paseo home directory"
+        },
+        {
+          "name": "configured_endpoint",
+          "type": "string",
+          "description": "configured daemon listen address"
+        },
+        {
+          "name": "service",
+          "type": "object",
+          "nullable": true,
+          "fields": [
+            {
+              "name": "manager",
+              "type": "string",
+              "description": "service manager"
+            },
+            {
+              "name": "unit",
+              "type": "string",
+              "description": "service unit, task or plist name"
+            },
+            {
+              "name": "enabled",
+              "type": "string",
+              "description": "boot state, reported as enabled, disabled, static or unknown"
+            },
+            {
+              "name": "active",
+              "type": "string",
+              "description": "running state, reported as active, inactive, failed or unknown"
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "nullable": true,
+              "description": "unit or plist path when available"
+            },
+            {
+              "name": "exec",
+              "type": "string",
+              "nullable": true,
+              "description": "configured ExecStart when readable (Linux)"
+            },
+            {
+              "name": "managed",
+              "type": "boolean",
+              "nullable": true,
+              "description": "whether ExecStart runs hexud, null when unreadable (Linux)"
+            }
+          ],
+          "description": "detected user service status"
+        },
+        {
+          "name": "daemon",
+          "type": "object",
+          "nullable": true,
+          "fields": [
+            {
+              "name": "running",
+              "type": "boolean"
+            },
+            {
+              "name": "pid",
+              "type": "integer",
+              "nullable": true,
+              "description": "null when stopped"
+            },
+            {
+              "name": "listen",
+              "type": "string",
+              "nullable": true,
+              "description": "address and port"
+            },
+            {
+              "name": "limits",
+              "type": "object",
+              "nullable": true,
+              "description": "limits in force, null when stopped or not on Linux; a null member is not limited",
+              "fields": [
+                {
+                  "name": "group",
+                  "type": "string",
+                  "nullable": true,
+                  "description": "cgroup of the daemon"
+                },
+                {
+                  "name": "memory_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "for all processes of the group together"
+                },
+                {
+                  "name": "memory_used_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "in use by the group"
+                },
+                {
+                  "name": "swap_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "for the group"
+                },
+                {
+                  "name": "cpu_cores",
+                  "type": "number",
+                  "nullable": true
+                },
+                {
+                  "name": "tasks",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "processes and threads of the group"
+                },
+                {
+                  "name": "process_memory_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "for each process, set by ulimit"
+                },
+                {
+                  "name": "workspaces_active",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "active per-workspace child cgroups under the daemon cgroup"
+                },
+                {
+                  "name": "workspaces_memory_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "combined memory in use across active workspace cgroups"
+                }
+              ]
+            },
+            {
+              "name": "status",
+              "type": "string",
+              "enum": [
+                "healthy",
+                "unresponsive",
+                "not_ready",
+                "stopped"
+              ],
+              "description": "runtime health state"
+            },
+            {
+              "name": "version",
+              "type": "string",
+              "nullable": true,
+              "description": "running daemon version"
+            },
+            {
+              "name": "executable",
+              "type": "string",
+              "nullable": true,
+              "description": "resolved path of the running daemon binary"
+            },
+            {
+              "name": "worker_pid",
+              "type": "integer",
+              "nullable": true,
+              "description": "worker process ID when supervised"
+            },
+            {
+              "name": "uptime_seconds",
+              "type": "integer",
+              "nullable": true,
+              "description": "daemon process uptime in seconds"
+            },
+            {
+              "name": "started_at",
+              "type": "string",
+              "nullable": true,
+              "description": "ISO-8601 UTC start timestamp"
+            },
+            {
+              "name": "rss_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "resident memory usage in bytes"
+            },
+            {
+              "name": "swap_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "swap memory usage in bytes (Linux)"
+            },
+            {
+              "name": "cpu_seconds",
+              "type": "number",
+              "nullable": true,
+              "description": "cumulative CPU time in seconds"
+            },
+            {
+              "name": "threads",
+              "type": "integer",
+              "nullable": true,
+              "description": "OS thread count"
+            },
+            {
+              "name": "open_fds",
+              "type": "integer",
+              "nullable": true,
+              "description": "open file descriptor count (Linux)"
+            },
+            {
+              "name": "health_latency_ms",
+              "type": "integer",
+              "nullable": true,
+              "description": "local /api/health round-trip time in milliseconds"
+            },
+            {
+              "name": "health_error",
+              "type": "string",
+              "nullable": true,
+              "description": "reason when daemon is unresponsive"
+            },
+            {
+              "name": "server_id",
+              "type": "string",
+              "nullable": true
+            },
+            {
+              "name": "hostname",
+              "type": "string",
+              "nullable": true
+            },
+            {
+              "name": "connected",
+              "type": "string",
+              "nullable": true,
+              "description": "daemon RPC reachability"
+            },
+            {
+              "name": "relay_state",
+              "type": "string",
+              "nullable": true,
+              "description": "relay connection state when enabled"
+            },
+            {
+              "name": "providers_available",
+              "type": "integer",
+              "nullable": true,
+              "description": "number of available agent providers"
+            },
+            {
+              "name": "providers_total",
+              "type": "integer",
+              "nullable": true,
+              "description": "total number of configured agent providers"
+            }
+          ]
+        }
+      ],
+      "examples": [
+        "hexu status",
+        "hexu status --json | jq .daemon"
+      ]
+    },
+    {
+      "name": "doctor",
+      "description": "Check the installation, launchers, bundled skills, selected daemon and what Computer Use needs.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "home",
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "type": "string"
+        },
+        {
+          "name": "prefix",
+          "type": "string"
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "configured_endpoint",
+          "type": "string"
+        },
+        {
+          "name": "daemon",
+          "type": "object",
+          "nullable": true,
+          "fields": [
+            {
+              "name": "running",
+              "type": "boolean"
+            },
+            {
+              "name": "pid",
+              "type": "integer",
+              "nullable": true,
+              "description": "null when stopped"
+            },
+            {
+              "name": "listen",
+              "type": "string",
+              "nullable": true,
+              "description": "address and port"
+            },
+            {
+              "name": "limits",
+              "type": "object",
+              "nullable": true,
+              "description": "limits in force, null when stopped or not on Linux; a null member is not limited",
+              "fields": [
+                {
+                  "name": "group",
+                  "type": "string",
+                  "nullable": true,
+                  "description": "cgroup of the daemon"
+                },
+                {
+                  "name": "memory_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "for all processes of the group together"
+                },
+                {
+                  "name": "memory_used_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "in use by the group"
+                },
+                {
+                  "name": "swap_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "for the group"
+                },
+                {
+                  "name": "cpu_cores",
+                  "type": "number",
+                  "nullable": true
+                },
+                {
+                  "name": "tasks",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "processes and threads of the group"
+                },
+                {
+                  "name": "process_memory_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "for each process, set by ulimit"
+                },
+                {
+                  "name": "workspaces_active",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "active per-workspace child cgroups under the daemon cgroup"
+                },
+                {
+                  "name": "workspaces_memory_bytes",
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "combined memory in use across active workspace cgroups"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "executable",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "worker_executable",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "listener",
+          "type": "string"
+        },
+        {
+          "name": "issues",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "computer_use",
+          "type": "array",
+          "description": "optional; a missing item is not an issue",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "target",
+                "type": "string",
+                "description": "this-computer or private-desktop"
+              },
+              {
+                "name": "label",
+                "type": "string"
+              },
+              {
+                "name": "state",
+                "type": "string",
+                "description": "ok, warning, missing or blocked"
+              },
+              {
+                "name": "detail",
+                "type": "string"
+              },
+              {
+                "name": "command",
+                "type": "string",
+                "nullable": true,
+                "description": "shell command that fixes it"
+              },
+              {
+                "name": "action",
+                "type": "string",
+                "nullable": true,
+                "description": "action of the Computer Use plugin that fixes it"
+              }
+            ]
+          }
+        }
+      ],
+      "examples": [
+        "hexu doctor --home ~/.paseo-test"
+      ]
+    },
+    {
+      "name": "service",
+      "description": "Inspect or manage the Paseo user service. Status is the default action. On Linux, install --force backs up and replaces a local unit without drop-ins. Installation enables the replacement for future starts. Use hexu migrate --apply to migrate an existing service in place.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "action",
+          "type": "string",
+          "default": "status",
+          "description": "status, install, enable, disable, start, stop, restart, remove or uninstall"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "back up and replace the existing local user unit (Linux install only)"
+        }
+      ],
+      "errors": [
+        "io",
+        "daemon",
+        "conflict",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "service",
+          "type": "object",
+          "nullable": true,
+          "fields": [
+            {
+              "name": "manager",
+              "type": "string",
+              "description": "service manager"
+            },
+            {
+              "name": "unit",
+              "type": "string",
+              "description": "service unit, task or plist name"
+            },
+            {
+              "name": "enabled",
+              "type": "string",
+              "description": "boot state, reported as enabled, disabled, static or unknown"
+            },
+            {
+              "name": "active",
+              "type": "string",
+              "description": "running state, reported as active, inactive, failed or unknown"
+            },
+            {
+              "name": "path",
+              "type": "string",
+              "description": "unit or plist path when available",
+              "nullable": true
+            },
+            {
+              "name": "exec",
+              "type": "string",
+              "nullable": true,
+              "description": "configured ExecStart when readable (Linux)"
+            },
+            {
+              "name": "managed",
+              "type": "boolean",
+              "nullable": true,
+              "description": "whether ExecStart runs hexud, null when unreadable (Linux)"
+            }
+          ],
+          "description": "detected user service status"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether a management action ran"
+        }
+      ],
+      "examples": [
+        "hexu service status",
+        "hexu service install --force"
+      ]
+    },
+    {
+      "name": "migrate",
+      "description": "Audit existing Paseo installations for conflicts and offer safe fixes. Inspects system packages, PATH precedence, symlinks, shell configs, daemons, services, autostart entries, runtime prerequisites, plugins and home data. In a terminal, offers to apply safe, reversible fixes; non-interactive and JSON runs never prompt and apply fixes only with --fix or --apply. Creating a new systemd user service requires --install-service. Stopping or restarting a running daemon requires --include-daemon (and --yes when non-interactive).",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--fix",
+          "type": "boolean",
+          "description": "apply safe, reversible fixes for user-owned conflicts"
+        },
+        {
+          "name": "--apply",
+          "type": "boolean",
+          "description": "same as --fix"
+        },
+        {
+          "name": "--yes",
+          "short": "-y",
+          "type": "boolean",
+          "description": "apply fixes without asking for confirmation"
+        },
+        {
+          "name": "--dry-run",
+          "type": "boolean",
+          "description": "inspect and show planned fixes without prompting or changing files"
+        },
+        {
+          "name": "--include-daemon",
+          "type": "boolean",
+          "description": "also switch a running daemon or restart an updated user service (interrupts active agents)"
+        },
+        {
+          "name": "--install-service",
+          "type": "boolean",
+          "description": "create and enable hexu.service in the user systemd directory when no Paseo user service exists (Linux)"
+        }
+      ],
+      "errors": [
+        "io",
+        "daemon",
+        "conflict",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "prefix",
+          "type": "string"
+        },
+        {
+          "name": "home",
+          "type": "string"
+        },
+        {
+          "name": "dry_run",
+          "type": "boolean"
+        },
+        {
+          "name": "fix_requested",
+          "type": "boolean"
+        },
+        {
+          "name": "include_daemon",
+          "type": "boolean"
+        },
+        {
+          "name": "install_service",
+          "type": "boolean"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        },
+        {
+          "name": "counts",
+          "type": "object",
+          "fields": [
+            {
+              "name": "blockers",
+              "type": "integer"
+            },
+            {
+              "name": "warnings",
+              "type": "integer"
+            },
+            {
+              "name": "info",
+              "type": "integer"
+            },
+            {
+              "name": "fixable",
+              "type": "integer"
+            }
+          ]
+        },
+        {
+          "name": "path_entries",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "name",
+                "type": "string"
+              },
+              {
+                "name": "path",
+                "type": "string"
+              },
+              {
+                "name": "dir_index",
+                "type": "integer"
+              },
+              {
+                "name": "kind",
+                "type": "string"
+              },
+              {
+                "name": "target",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "shadows_hexu",
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "category",
+                "type": "string"
+              },
+              {
+                "name": "severity",
+                "type": "string",
+                "enum": [
+                  "blocker",
+                  "warning",
+                  "info"
+                ]
+              },
+              {
+                "name": "summary",
+                "type": "string"
+              },
+              {
+                "name": "detail",
+                "type": "string"
+              },
+              {
+                "name": "path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "source",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "fixable",
+                "type": "boolean"
+              },
+              {
+                "name": "action_id",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "manual_command",
+                "type": "string",
+                "nullable": true
+              }
+            ]
+          }
+        },
+        {
+          "name": "actions",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "finding_id",
+                "type": "string"
+              },
+              {
+                "name": "kind",
+                "type": "string"
+              },
+              {
+                "name": "summary",
+                "type": "string"
+              },
+              {
+                "name": "path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "backup_path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "interrupts_daemon",
+                "type": "boolean"
+              },
+              {
+                "name": "reversible",
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        {
+          "name": "applied",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "summary",
+                "type": "string"
+              },
+              {
+                "name": "path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "backup_path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "detail",
+                "type": "string",
+                "nullable": true
+              }
+            ]
+          }
+        },
+        {
+          "name": "skipped",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "summary",
+                "type": "string"
+              },
+              {
+                "name": "path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "backup_path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "detail",
+                "type": "string",
+                "nullable": true
+              }
+            ]
+          }
+        },
+        {
+          "name": "manual_steps",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "examples": [
+        "hexu migrate",
+        "hexu migrate --dry-run",
+        "hexu migrate --fix --yes",
+        "hexu migrate --install-service --fix --yes",
+        "hexu migrate --home ~/.paseo --json"
+      ]
+    },
+    {
+      "name": "logs",
+      "description": "Read the selected daemon’s log file. With --follow, JSON output is one record per chunk.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--lines",
+          "short": "-n",
+          "type": "integer",
+          "default": "100",
+          "description": "number of recent lines"
+        },
+        {
+          "name": "--follow",
+          "short": "-f",
+          "type": "boolean",
+          "description": "keep reading new log output"
+        }
+      ],
+      "errors": [
+        "parse",
+        "not_found",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "path",
+          "type": "string"
+        },
+        {
+          "name": "text",
+          "type": "string"
+        }
+      ],
+      "examples": [
+        "hexu logs --lines 50",
+        "hexu logs --follow --home ~/.paseo-test"
+      ]
+    },
+    {
+      "name": "releases",
+      "description": "List retained Paseo releases and the rollback target.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [],
+      "errors": [
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "items",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "directory",
+                "type": "string"
+              },
+              {
+                "name": "tag",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "active",
+                "type": "boolean"
+              },
+              {
+                "name": "rollback",
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      ],
+      "examples": [
+        "hexu releases"
+      ]
+    },
+    {
+      "name": "rollback",
+      "description": "Go back to a retained Paseo release, or with --only to an earlier hexu or hexu-ui. Defaults to the previous one. hexu update then leaves the newer one out unless --only names it. Run hexu restart to switch the daemon.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "tag",
+          "type": "string",
+          "description": "release tag or directory from hexu releases, or a kept version of hexu or hexu-ui"
+        },
+        {
+          "name": "--only",
+          "type": "string",
+          "enum": [
+            "hexu",
+            "hexud",
+            "hexu-ui",
+            "daemon",
+            "ui"
+          ],
+          "description": "what to go back with (default: hexud; daemon aliases hexud; ui aliases hexu-ui)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "directory",
+          "type": "string",
+          "nullable": true,
+          "description": "release folder of hexud"
+        },
+        {
+          "name": "tool",
+          "type": "string",
+          "description": "hexu or hexu-ui with --only"
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "active",
+          "type": "boolean"
+        },
+        {
+          "name": "rollback",
+          "type": "boolean"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu rollback",
+        "hexu rollback v0.23.0-hexu-1",
+        "hexu rollback --only hexu",
+        "hexu rollback --only hexu-ui"
+      ]
+    },
+    {
+      "name": "prune",
+      "description": "Delete old Paseo releases, as an update does. Keeps the active release, the last 3 before it and releases in use.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--dry-run",
+          "type": "boolean",
+          "description": "preview eligible releases"
+        },
+        {
+          "name": "--keep",
+          "type": "integer",
+          "description": "how many releases before the active one stay (default: 3, at least 1)"
+        }
+      ],
+      "errors": [
+        "unsupported",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "items",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "directory",
+                "type": "string"
+              },
+              {
+                "name": "tag",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "active",
+                "type": "boolean"
+              },
+              {
+                "name": "rollback",
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        {
+          "name": "dry_run",
+          "type": "boolean"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu prune --dry-run",
+        "hexu prune",
+        "hexu prune --keep 1"
+      ]
+    },
+    {
+      "name": "plugin discover",
+      "description": "Preview plugin manifests without executing plugin code.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "source",
+          "type": "string",
+          "description": "local folder, owner/repo, https:// or git@ URL with optional ?path=subdir and #ref",
+          "required": true
+        },
+        {
+          "name": "--path",
+          "type": "path",
+          "description": "scan this repository subfolder"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "plugins",
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        {
+          "name": "local",
+          "type": "boolean"
+        }
+      ],
+      "examples": [
+        "hexu plugin discover ./gust"
+      ]
+    },
+    {
+      "name": "plugin add",
+      "description": "Copy one trusted plugin into the selected home. New plugins start disabled unless enabled explicitly.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "source",
+          "type": "string",
+          "description": "local folder, owner/repo, https:// or git@ URL with optional ?path=subdir and #ref",
+          "required": true
+        },
+        {
+          "name": "--path",
+          "type": "path",
+          "description": "scan this repository subfolder"
+        },
+        {
+          "name": "--plugin",
+          "type": "string",
+          "description": "select by ID in a multi-plugin repository"
+        },
+        {
+          "name": "--link",
+          "type": "boolean",
+          "description": "use a live link to a trusted local folder"
+        },
+        {
+          "name": "--enable",
+          "type": "boolean",
+          "description": "enable this plugin and the daemon plugin system"
+        },
+        {
+          "name": "--stage-only",
+          "type": "boolean",
+          "description": "prepare files for registration through a connected daemon"
+        },
+        {
+          "name": "--expect",
+          "type": "string",
+          "description": "require this discovery fingerprint before installing"
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "discard edits to an externally installed copy"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "path",
+          "type": "string"
+        },
+        {
+          "name": "linked",
+          "type": "boolean"
+        },
+        {
+          "name": "enablePlugins",
+          "type": "boolean"
+        }
+      ],
+      "examples": [
+        "hexu plugin add studio/tools --plugin notes --enable"
+      ]
+    },
+    {
+      "name": "plugin list",
+      "description": "List configured plugins and external plugin sources.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "plugins",
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      ],
+      "examples": [
+        "hexu plugin list"
+      ]
+    },
+    {
+      "name": "plugin update",
+      "description": "Refresh an external plugin from its saved source and path.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "external plugin ID",
+          "required": true
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "discard edits to an externally installed copy"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "path",
+          "type": "string"
+        },
+        {
+          "name": "linked",
+          "type": "boolean"
+        },
+        {
+          "name": "enablePlugins",
+          "type": "boolean"
+        }
+      ],
+      "examples": [
+        "hexu plugin update notes"
+      ]
+    },
+    {
+      "name": "plugin remove",
+      "description": "Remove an externally installed plugin or unlink its source.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "external plugin ID",
+          "required": true
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "discard edits to an externally installed copy"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "path",
+          "type": "string"
+        },
+        {
+          "name": "linked",
+          "type": "boolean"
+        },
+        {
+          "name": "enablePlugins",
+          "type": "boolean"
+        }
+      ],
+      "examples": [
+        "hexu plugin remove notes"
+      ]
+    },
+    {
+      "name": "plugins sync",
+      "description": "Seed or refresh bundled Paseo plugins for the selected home. Copies bundled plugins from the active release into <home>/plugins and registers newly seeded ones in config.json. Existing user-installed plugins and removed bundled plugins are left untouched.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "home",
+          "type": "string"
+        },
+        {
+          "name": "release",
+          "type": "string"
+        },
+        {
+          "name": "tag",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "seeded",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "updated",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "unchanged",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "skipped_user",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "skipped_removed",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu plugins sync",
+        "hexu plugins sync --home ~/.paseo-test"
+      ]
+    },
+    {
+      "name": "skills list",
+      "description": "List installed and available bundled Hexu skills. Use skills update --check to check Git sources for changes.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [],
+      "errors": [
+        "io",
+        "usage"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "skills",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "name",
+                "type": "string"
+              },
+              {
+                "name": "status",
+                "type": "string",
+                "enum": [
+                  "installed",
+                  "update-available",
+                  "modified",
+                  "available"
+                ]
+              },
+              {
+                "name": "source",
+                "type": "string",
+                "enum": [
+                  "bundled",
+                  "local",
+                  "git"
+                ]
+              },
+              {
+                "name": "path",
+                "type": "string"
+              }
+            ]
+          }
+        }
+      ],
+      "examples": [
+        "hexu skills list --json"
+      ]
+    },
+    {
+      "name": "skills install",
+      "description": "Install a named skill or use --all to install every skill from the selected source. Bundled skills are available offline. Use --force to replace a modified skill directory.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "skill name"
+        },
+        {
+          "name": "--all",
+          "type": "boolean",
+          "description": "select all skills"
+        },
+        {
+          "name": "--from",
+          "type": "string",
+          "description": "local skill folder or Git repository URL"
+        },
+        {
+          "name": "--dir",
+          "type": "path",
+          "description": "destination skills directory (default: ~/.agents/skills)"
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "allow replacing or removing a locally modified skill"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "timeout",
+        "io",
+        "locked",
+        "usage"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "installed",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "unchanged",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "skipped_user",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "examples": [
+        "hexu skills install hexu-ui-plugin",
+        "hexu skills install --all --from ./skills"
+      ]
+    },
+    {
+      "name": "skills update",
+      "description": "Refresh installed skills from their recorded sources. With no name, update all installed skills. Locally modified copies are listed in skipped_user unless you pass --force.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "skill name"
+        },
+        {
+          "name": "--all",
+          "type": "boolean",
+          "description": "select all skills"
+        },
+        {
+          "name": "--check",
+          "type": "boolean",
+          "description": "report pending updates without writing"
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "allow replacing or removing a locally modified skill"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "timeout",
+        "io",
+        "locked",
+        "usage"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "updated",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "update_available",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "unchanged",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "skipped_user",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "examples": [
+        "hexu skills update --check",
+        "hexu skills update hexu-ui-plugin"
+      ]
+    },
+    {
+      "name": "skills remove",
+      "description": "Remove installed copies of a named skill. Pass --force to remove directories containing local changes.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "skill name",
+          "required": true
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "allow replacing or removing a locally modified skill"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "io",
+        "locked",
+        "usage"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "removed",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "examples": [
+        "hexu skills remove hexu-ui-plugin"
+      ]
+    },
+    {
+      "name": "start",
+      "description": "Start the daemon within the limits of hexu config. A daemon that runs already keeps its limits. The limits cover its agents, terminals and scripts too. They need Linux.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "parse",
+        "unsupported",
+        "daemon",
+        "io",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "running",
+          "type": "boolean"
+        },
+        {
+          "name": "pid",
+          "type": "integer",
+          "nullable": true,
+          "description": "null when stopped"
+        },
+        {
+          "name": "listen",
+          "type": "string",
+          "nullable": true,
+          "description": "address and port"
+        },
+        {
+          "name": "limits",
+          "type": "object",
+          "nullable": true,
+          "description": "limits in force, null when stopped or not on Linux; a null member is not limited",
+          "fields": [
+            {
+              "name": "group",
+              "type": "string",
+              "nullable": true,
+              "description": "cgroup of the daemon"
+            },
+            {
+              "name": "memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for all processes of the group together"
+            },
+            {
+              "name": "memory_used_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "in use by the group"
+            },
+            {
+              "name": "swap_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for the group"
+            },
+            {
+              "name": "cpu_cores",
+              "type": "number",
+              "nullable": true
+            },
+            {
+              "name": "tasks",
+              "type": "integer",
+              "nullable": true,
+              "description": "processes and threads of the group"
+            },
+            {
+              "name": "process_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for each process, set by ulimit"
+            },
+            {
+              "name": "workspaces_active",
+              "type": "integer",
+              "nullable": true,
+              "description": "active per-workspace child cgroups under the daemon cgroup"
+            },
+            {
+              "name": "workspaces_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "combined memory in use across active workspace cgroups"
+            }
+          ]
+        },
+        {
+          "name": "home",
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu start",
+        "hexu start --home ~/.paseo-test"
+      ]
+    },
+    {
+      "name": "stop",
+      "description": "Stop the daemon with its agents and terminals.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "allow stopping a daemon from another installation"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "daemon",
+        "io",
+        "conflict",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "running",
+          "type": "boolean"
+        },
+        {
+          "name": "pid",
+          "type": "integer",
+          "nullable": true,
+          "description": "null when stopped"
+        },
+        {
+          "name": "listen",
+          "type": "string",
+          "nullable": true,
+          "description": "address and port"
+        },
+        {
+          "name": "limits",
+          "type": "object",
+          "nullable": true,
+          "description": "limits in force, null when stopped or not on Linux; a null member is not limited",
+          "fields": [
+            {
+              "name": "group",
+              "type": "string",
+              "nullable": true,
+              "description": "cgroup of the daemon"
+            },
+            {
+              "name": "memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for all processes of the group together"
+            },
+            {
+              "name": "memory_used_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "in use by the group"
+            },
+            {
+              "name": "swap_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for the group"
+            },
+            {
+              "name": "cpu_cores",
+              "type": "number",
+              "nullable": true
+            },
+            {
+              "name": "tasks",
+              "type": "integer",
+              "nullable": true,
+              "description": "processes and threads of the group"
+            },
+            {
+              "name": "process_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for each process, set by ulimit"
+            },
+            {
+              "name": "workspaces_active",
+              "type": "integer",
+              "nullable": true,
+              "description": "active per-workspace child cgroups under the daemon cgroup"
+            },
+            {
+              "name": "workspaces_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "combined memory in use across active workspace cgroups"
+            }
+          ]
+        },
+        {
+          "name": "home",
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu stop"
+      ]
+    },
+    {
+      "name": "reload",
+      "description": "Hot-reload the daemon worker into the active release without interrupting agents or terminals. Retains the running supervisor and cgroup limits while spawning the active release's paseo-worker. Active agent turns and terminals keep running.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "allow stopping a daemon from another installation"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "daemon",
+        "io",
+        "conflict",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "running",
+          "type": "boolean"
+        },
+        {
+          "name": "pid",
+          "type": "integer",
+          "nullable": true,
+          "description": "null when stopped"
+        },
+        {
+          "name": "listen",
+          "type": "string",
+          "nullable": true,
+          "description": "address and port"
+        },
+        {
+          "name": "limits",
+          "type": "object",
+          "nullable": true,
+          "description": "limits in force, null when stopped or not on Linux; a null member is not limited",
+          "fields": [
+            {
+              "name": "group",
+              "type": "string",
+              "nullable": true,
+              "description": "cgroup of the daemon"
+            },
+            {
+              "name": "memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for all processes of the group together"
+            },
+            {
+              "name": "memory_used_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "in use by the group"
+            },
+            {
+              "name": "swap_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for the group"
+            },
+            {
+              "name": "cpu_cores",
+              "type": "number",
+              "nullable": true
+            },
+            {
+              "name": "tasks",
+              "type": "integer",
+              "nullable": true,
+              "description": "processes and threads of the group"
+            },
+            {
+              "name": "process_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for each process, set by ulimit"
+            },
+            {
+              "name": "workspaces_active",
+              "type": "integer",
+              "nullable": true,
+              "description": "active per-workspace child cgroups under the daemon cgroup"
+            },
+            {
+              "name": "workspaces_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "combined memory in use across active workspace cgroups"
+            }
+          ]
+        },
+        {
+          "name": "home",
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "type": "string"
+        },
+        {
+          "name": "previous_worker_pid",
+          "type": "integer",
+          "nullable": true,
+          "description": "worker PID before reload"
+        },
+        {
+          "name": "worker_pid",
+          "type": "integer",
+          "nullable": true,
+          "description": "worker PID after reload"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu reload",
+        "hexu reload --home ~/.paseo-test"
+      ]
+    },
+    {
+      "name": "restart",
+      "description": "Restart the daemon on the installed release and keep terminals open. Replaces both supervisor and worker and applies saved resource limits. Linux and macOS daemons supporting --keep-agents preserve active turns. Windows and older daemons can interrupt them.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--force",
+          "type": "boolean",
+          "description": "allow stopping a daemon from another installation"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "parse",
+        "unsupported",
+        "daemon",
+        "io",
+        "conflict",
+        "locked",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "running",
+          "type": "boolean"
+        },
+        {
+          "name": "pid",
+          "type": "integer",
+          "nullable": true,
+          "description": "null when stopped"
+        },
+        {
+          "name": "listen",
+          "type": "string",
+          "nullable": true,
+          "description": "address and port"
+        },
+        {
+          "name": "limits",
+          "type": "object",
+          "nullable": true,
+          "description": "limits in force, null when stopped or not on Linux; a null member is not limited",
+          "fields": [
+            {
+              "name": "group",
+              "type": "string",
+              "nullable": true,
+              "description": "cgroup of the daemon"
+            },
+            {
+              "name": "memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for all processes of the group together"
+            },
+            {
+              "name": "memory_used_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "in use by the group"
+            },
+            {
+              "name": "swap_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for the group"
+            },
+            {
+              "name": "cpu_cores",
+              "type": "number",
+              "nullable": true
+            },
+            {
+              "name": "tasks",
+              "type": "integer",
+              "nullable": true,
+              "description": "processes and threads of the group"
+            },
+            {
+              "name": "process_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "for each process, set by ulimit"
+            },
+            {
+              "name": "workspaces_active",
+              "type": "integer",
+              "nullable": true,
+              "description": "active per-workspace child cgroups under the daemon cgroup"
+            },
+            {
+              "name": "workspaces_memory_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "combined memory in use across active workspace cgroups"
+            }
+          ]
+        },
+        {
+          "name": "home",
+          "type": "string"
+        },
+        {
+          "name": "endpoint",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu restart"
+      ]
+    },
+    {
+      "name": "ssh",
+      "description": "Connect to a remote Paseo daemon using ~/.ssh/config without manual relay pairing. Delegates transport to ssh so Host aliases, User, Port, IdentityFile, ProxyJump, and the SSH agent work automatically. Checks whether hexud is installed and running remotely (pass --bootstrap to install or start it), establishes a persistent local port forward, registers the endpoint in <PASEO_HOME>/hosts.json for hexu, and optionally opens hexu-ui. Pass --list to enumerate concrete Host aliases from ~/.ssh/config.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "host",
+          "type": "string",
+          "description": "SSH host alias from ~/.ssh/config or user@host target"
+        },
+        {
+          "name": "--list",
+          "type": "boolean",
+          "description": "list Host aliases parsed from ~/.ssh/config (skipping wildcards)"
+        },
+        {
+          "name": "--bootstrap",
+          "type": "boolean",
+          "description": "install and/or start hexud on the remote host via SSH if missing or stopped"
+        },
+        {
+          "name": "--port",
+          "type": "integer",
+          "description": "local port for the SSH tunnel (defaults to a deterministic port per host)"
+        },
+        {
+          "name": "--remote-port",
+          "type": "integer",
+          "description": "remote hexud listen port (auto-detected from remote daemon config by default)"
+        },
+        {
+          "name": "--no-open",
+          "type": "boolean",
+          "description": "set up the tunnel and register the host without launching hexu-ui"
+        },
+        {
+          "name": "--config",
+          "type": "path",
+          "description": "SSH config file for listing hosts and connecting (defaults to HEXU_SSH_CONFIG or ~/.ssh/config)"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "not_found",
+        "unavailable",
+        "daemon",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "config_path",
+          "type": "string",
+          "nullable": true,
+          "description": "present with --list"
+        },
+        {
+          "name": "exists",
+          "type": "boolean",
+          "nullable": true,
+          "description": "present with --list"
+        },
+        {
+          "name": "hosts",
+          "type": "array",
+          "nullable": true,
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "alias",
+                "type": "string"
+              },
+              {
+                "name": "hostname",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "user",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "port",
+                "type": "integer",
+                "nullable": true,
+                "description": "configured SSH port"
+              },
+              {
+                "name": "identity_file",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "proxy_jump",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "source",
+                "type": "string",
+                "description": "SSH config file where the alias was defined"
+              }
+            ]
+          },
+          "description": "present with --list"
+        },
+        {
+          "name": "host",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "config_alias",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "resolved_hostname",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "ssh_port",
+          "type": "integer",
+          "nullable": true,
+          "description": "configured SSH port"
+        },
+        {
+          "name": "proxy_jump",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "remote_installed",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "remote_running",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "bootstrapped",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "tunnel_reused",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "local_port",
+          "type": "integer",
+          "nullable": true,
+          "description": "local forwarded port"
+        },
+        {
+          "name": "remote_port",
+          "type": "integer",
+          "nullable": true,
+          "description": "remote daemon port"
+        },
+        {
+          "name": "ws_url",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "server_id",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "hosts_file",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "opened_hexu_ui",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "nullable": true
+        }
+      ],
+      "examples": [
+        "hexu ssh --list",
+        "hexu ssh --list --json",
+        "hexu ssh devbox",
+        "hexu ssh devbox --bootstrap",
+        "hexu ssh devbox --port 16767 --no-open --json"
+      ]
+    },
+    {
+      "name": "config list",
+      "aliases": [
+        "config"
+      ],
+      "description": "Show daemon settings. The path field names the launcher settings file. --home selects the daemon config for ugit, worktrees-root and workspace settings.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "items",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "name",
+                "type": "string",
+                "enum": [
+                  "memory",
+                  "swap",
+                  "cpu",
+                  "tasks",
+                  "sandbox",
+                  "tmp-mount",
+                  "var-tmp-mount",
+                  "cache-mount",
+                  "scratch-mount",
+                  "npm-mount",
+                  "ugit",
+                  "worktrees-root",
+                  "workspace-sandbox",
+                  "workspace-memory",
+                  "workspace-swap",
+                  "workspace-cpu",
+                  "workspace-tasks"
+                ]
+              },
+              {
+                "name": "value",
+                "type": "string"
+              },
+              {
+                "name": "default",
+                "type": "string"
+              },
+              {
+                "name": "description",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        {
+          "name": "path",
+          "type": "string",
+          "description": "launcher settings file"
+        }
+      ],
+      "examples": [
+        "hexu config"
+      ]
+    },
+    {
+      "name": "config get",
+      "description": "Show one setting.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "memory",
+            "swap",
+            "cpu",
+            "tasks",
+            "sandbox",
+            "tmp-mount",
+            "var-tmp-mount",
+            "cache-mount",
+            "scratch-mount",
+            "npm-mount",
+            "ugit",
+            "worktrees-root",
+            "workspace-sandbox",
+            "workspace-memory",
+            "workspace-swap",
+            "workspace-cpu",
+            "workspace-tasks"
+          ],
+          "description": "setting to use"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "enum": [
+            "memory",
+            "swap",
+            "cpu",
+            "tasks",
+            "sandbox",
+            "tmp-mount",
+            "var-tmp-mount",
+            "cache-mount",
+            "scratch-mount",
+            "npm-mount",
+            "ugit",
+            "worktrees-root",
+            "workspace-sandbox",
+            "workspace-memory",
+            "workspace-swap",
+            "workspace-cpu",
+            "workspace-tasks"
+          ]
+        },
+        {
+          "name": "value",
+          "type": "string"
+        },
+        {
+          "name": "default",
+          "type": "string"
+        },
+        {
+          "name": "description",
+          "type": "string"
+        }
+      ],
+      "examples": [
+        "hexu config get memory"
+      ]
+    },
+    {
+      "name": "config set",
+      "description": "Change a setting. Launcher settings take effect when the daemon starts. Changing worktrees-root requires a daemon restart.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "memory",
+            "swap",
+            "cpu",
+            "tasks",
+            "sandbox",
+            "tmp-mount",
+            "var-tmp-mount",
+            "cache-mount",
+            "scratch-mount",
+            "npm-mount",
+            "ugit",
+            "worktrees-root",
+            "workspace-sandbox",
+            "workspace-memory",
+            "workspace-swap",
+            "workspace-cpu",
+            "workspace-tasks"
+          ],
+          "description": "setting to use"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true,
+          "description": "see hexu config for the values"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "io",
+        "daemon",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "enum": [
+            "memory",
+            "swap",
+            "cpu",
+            "tasks",
+            "sandbox",
+            "tmp-mount",
+            "var-tmp-mount",
+            "cache-mount",
+            "scratch-mount",
+            "npm-mount",
+            "ugit",
+            "worktrees-root",
+            "workspace-sandbox",
+            "workspace-memory",
+            "workspace-swap",
+            "workspace-cpu",
+            "workspace-tasks"
+          ]
+        },
+        {
+          "name": "value",
+          "type": "string"
+        },
+        {
+          "name": "default",
+          "type": "string"
+        },
+        {
+          "name": "description",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu config set memory 16G",
+        "hexu config set memory 50%",
+        "hexu config set cpu 50%",
+        "hexu config set swap 0"
+      ]
+    },
+    {
+      "name": "config unset",
+      "description": "Return a setting to its default.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "enum": [
+            "memory",
+            "swap",
+            "cpu",
+            "tasks",
+            "sandbox",
+            "tmp-mount",
+            "var-tmp-mount",
+            "cache-mount",
+            "scratch-mount",
+            "npm-mount",
+            "ugit",
+            "worktrees-root",
+            "workspace-sandbox",
+            "workspace-memory",
+            "workspace-swap",
+            "workspace-cpu",
+            "workspace-tasks"
+          ],
+          "description": "setting to use"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "io",
+        "daemon",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "enum": [
+            "memory",
+            "swap",
+            "cpu",
+            "tasks",
+            "sandbox",
+            "tmp-mount",
+            "var-tmp-mount",
+            "cache-mount",
+            "scratch-mount",
+            "npm-mount",
+            "ugit",
+            "worktrees-root",
+            "workspace-sandbox",
+            "workspace-memory",
+            "workspace-swap",
+            "workspace-cpu",
+            "workspace-tasks"
+          ]
+        },
+        {
+          "name": "value",
+          "type": "string"
+        },
+        {
+          "name": "default",
+          "type": "string"
+        },
+        {
+          "name": "description",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean",
+          "description": "whether this run changed anything"
+        }
+      ],
+      "examples": [
+        "hexu config unset memory"
+      ]
+    },
+    {
+      "name": "term list",
+      "description": "List active daemon-managed terminals.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--workspace",
+          "type": "string",
+          "description": "filter or target a workspace ID"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "unavailable",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "items",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "label",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "name",
+                "type": "string"
+              },
+              {
+                "name": "title",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "workspace_id",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "cwd",
+                "type": "string"
+              },
+              {
+                "name": "status",
+                "type": "string"
+              },
+              {
+                "name": "exit_code",
+                "type": "integer",
+                "nullable": true,
+                "description": "process exit code once finished, null while running"
+              },
+              {
+                "name": "command",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "attached",
+                "type": "boolean"
+              },
+              {
+                "name": "orphaned",
+                "type": "boolean"
+              },
+              {
+                "name": "created_at",
+                "type": "string",
+                "nullable": true
+              }
+            ]
+          }
+        }
+      ],
+      "examples": [
+        "hexu term list",
+        "hexu term list --workspace ws_123 --json"
+      ]
+    },
+    {
+      "name": "term run",
+      "description": "Run a command in a new daemon-managed terminal. Persists label and exit-code metadata for hexu term list and hexu term wait. Omit the command to start an interactive shell.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "cmd",
+          "type": "string[]",
+          "description": "command and arguments to run (omit for default shell)"
+        },
+        {
+          "name": "--label",
+          "type": "string",
+          "description": "human-readable label/name for the terminal"
+        },
+        {
+          "name": "--cwd",
+          "type": "path",
+          "description": "working directory for the terminal command"
+        },
+        {
+          "name": "--workspace",
+          "type": "string",
+          "description": "filter or target a workspace ID"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "unavailable",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "workspace_id",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "cwd",
+          "type": "string"
+        },
+        {
+          "name": "command",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "name": "exit_code",
+          "type": "integer",
+          "nullable": true,
+          "description": "null while running"
+        }
+      ],
+      "examples": [
+        "hexu term run --label build -- cargo test",
+        "hexu term run --label dev --cwd /path/to/repo --json"
+      ]
+    },
+    {
+      "name": "term wait",
+      "description": "Wait for a terminal command to finish and exit with its exit code.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "target",
+          "type": "string",
+          "required": true,
+          "description": "terminal ID, ID prefix, or label"
+        },
+        {
+          "name": "--timeout",
+          "type": "number",
+          "description": "maximum seconds to wait before timing out"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "unavailable",
+        "timeout",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "name": "exit_code",
+          "type": "integer"
+        }
+      ],
+      "examples": [
+        "hexu term wait build",
+        "hexu term wait trm_abc123 --timeout 60"
+      ]
+    },
+    {
+      "name": "term capture",
+      "description": "Capture terminal screen and scrollback text to stdout.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "target",
+          "type": "string",
+          "required": true,
+          "description": "terminal ID, ID prefix, or label"
+        },
+        {
+          "name": "--lines",
+          "short": "-n",
+          "type": "integer",
+          "description": "number of trailing lines to capture"
+        },
+        {
+          "name": "--raw",
+          "type": "boolean",
+          "description": "preserve raw ANSI escape sequences in output"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "unavailable",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "total_lines",
+          "type": "integer"
+        },
+        {
+          "name": "raw",
+          "type": "boolean"
+        }
+      ],
+      "examples": [
+        "hexu term capture build --lines 50",
+        "hexu term capture build --raw"
+      ]
+    },
+    {
+      "name": "term send",
+      "description": "Send keystrokes or text input to a running terminal. Recognizes standalone key tokens (Enter, Tab, Escape, BSpace, C-c, C-d, Up, Down, Left, Right) unless --literal is set.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "target",
+          "type": "string",
+          "required": true,
+          "description": "terminal ID, ID prefix, or label"
+        },
+        {
+          "name": "text",
+          "type": "string[]",
+          "required": true,
+          "description": "text or key tokens to send"
+        },
+        {
+          "name": "--literal",
+          "type": "boolean",
+          "description": "send text literally without expanding key tokens"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "timeout",
+        "not_found",
+        "conflict",
+        "unavailable",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "bytes_sent",
+          "type": "integer"
+        }
+      ],
+      "examples": [
+        "hexu term send dev 'ls -la' Enter",
+        "hexu term send dev C-c"
+      ]
+    },
+    {
+      "name": "term attach",
+      "description": "Attach interactively to a persistent daemon terminal session. Uses raw TTY pass-through, forwards window resizes, detaches cleanly on Ctrl-], and reconnects automatically across transient disconnects or daemon restarts.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "target",
+          "type": "string",
+          "required": true,
+          "description": "terminal ID, ID prefix, or label"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "unavailable",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "output_kind": "opaque",
+      "media_type": "application/octet-stream",
+      "examples": [
+        "hexu term attach dev",
+        "hexu term attach trm_abc123"
+      ]
+    },
+    {
+      "name": "term kill",
+      "description": "Stop a terminal or reap orphaned detached terminal sessions. Pass a terminal ID/label to stop one terminal, or --orphans to reap orphaned detached sessions (preview with --dry-run).",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "target",
+          "type": "string",
+          "description": "terminal ID, ID prefix, or label (omit with --orphans)"
+        },
+        {
+          "name": "--orphans",
+          "type": "boolean",
+          "description": "target orphaned detached terminal sessions"
+        },
+        {
+          "name": "--dry-run",
+          "type": "boolean",
+          "description": "preview orphaned terminals without stopping them (requires --orphans)"
+        },
+        {
+          "name": "--workspace",
+          "type": "string",
+          "description": "filter or target a workspace ID"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "conflict",
+        "unavailable",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "killed",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "orphans",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "dry_run",
+          "type": "boolean",
+          "nullable": true
+        },
+        {
+          "name": "killed_count",
+          "type": "integer",
+          "nullable": true,
+          "description": "number of orphaned sessions reaped"
+        }
+      ],
+      "examples": [
+        "hexu term kill build",
+        "hexu term kill --orphans --dry-run",
+        "hexu term kill --orphans"
+      ]
+    },
+    {
+      "name": "events",
+      "description": "Stream live read-only daemon, agent, workspace, and terminal events. Streams timestamped lines in text mode or newline-delimited JSON with --json until interrupted (SIGINT, SIGTERM, or closed stdout).",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--type",
+          "type": "string",
+          "description": "comma-separated event type, category, or glob filters"
+        },
+        {
+          "name": "--agent",
+          "type": "string",
+          "description": "filter events by agent ID or prefix"
+        },
+        {
+          "name": "--workspace",
+          "type": "string",
+          "description": "filter or target a workspace ID"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to PASEO_HOME, or the folder that ~/.hexu/paseo leads to: ~/.paseo)"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+        }
+      ],
+      "errors": [
+        "unavailable",
+        "daemon",
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "bounded",
+      "output_fields": [
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "ISO-8601 UTC event timestamp"
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "daemon event type"
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "enum": [
+            "agent",
+            "terminal",
+            "workspace",
+            "daemon",
+            "plugin",
+            "other"
+          ]
+        },
+        {
+          "name": "agent_id",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "workspace_id",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "terminal_id",
+          "type": "string",
+          "nullable": true
+        },
+        {
+          "name": "summary",
+          "type": "string"
+        },
+        {
+          "name": "payload",
+          "type": "object"
+        }
+      ],
+      "examples": [
+        "hexu events",
+        "hexu events --type terminal --json",
+        "hexu events --agent abc123 --workspace ws_123 --json"
+      ]
+    },
+    {
+      "name": "schema",
+      "description": "Describe all commands as JSON, for scripts and agents.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "command",
+          "type": "string[]",
+          "description": "only this command, or those below it"
+        }
+      ],
+      "errors": [
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "stdout_schema": {
+        "$ref": "https://clispec.dev/schema/v0.2.json"
+      },
+      "examples": [
+        "hexu schema",
+        "hexu schema config set"
+      ]
+    },
+    {
+      "name": "version",
+      "description": "Show the installed hexu version as plain text.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [],
+      "errors": ["io", "usage", "internal"],
+      "output_kind": "opaque",
+      "media_type": "text/plain",
+      "examples": ["hexu --version", "hexu version"]
+    },
+    {
+      "name": "computer-use",
+      "description": "Check the local tools and container runtime needed for Computer Use.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [],
+      "errors": ["io", "usage", "internal"],
+      "cardinality": "single",
+      "output_fields": [{"name": "computer_use", "type": "array", "items": {"type": "object"}}],
+      "examples": ["hexu computer-use", "hexu computer-use --json"]
+    },
+    {
+      "name": "help",
+      "description": "Show help for hexu or a command as plain text. Run hexu schema for machine-readable help.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "command",
+          "type": "string[]",
+          "description": "command to explain"
+        }
+      ],
+      "errors": [
+        "usage",
+        "internal"
+      ],
+      "output_kind": "opaque",
+      "media_type": "text/plain",
+      "examples": [
+        "hexu help start"
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "kind": "internal",
+      "exit_code": 1,
+      "retryable": false,
+      "description": "A failure hexu does not expect; please report it."
+    },
+    {
+      "kind": "usage",
+      "exit_code": 2,
+      "retryable": false,
+      "description": "Unknown command or option, or a bad value. Nothing was changed."
+    },
+    {
+      "kind": "not_found",
+      "exit_code": 3,
+      "retryable": false,
+      "description": "Paseo is not installed, or a file or release does not exist."
+    },
+    {
+      "kind": "conflict",
+      "exit_code": 4,
+      "retryable": false,
+      "description": "bin/hexud belongs to something else, or the command would stop itself."
+    },
+    {
+      "kind": "unavailable",
+      "exit_code": 5,
+      "retryable": true,
+      "description": "GitHub could not be reached or refused the request."
+    },
+    {
+      "kind": "timeout",
+      "exit_code": 6,
+      "retryable": true,
+      "description": "The download stalled."
+    },
+    {
+      "kind": "checksum",
+      "exit_code": 7,
+      "retryable": true,
+      "description": "A file does not match its .sha256."
+    },
+    {
+      "kind": "parse",
+      "exit_code": 8,
+      "retryable": false,
+      "description": "The config file is not valid."
+    },
+    {
+      "kind": "io",
+      "exit_code": 9,
+      "retryable": false,
+      "description": "A file or process operation failed."
+    },
+    {
+      "kind": "unsupported",
+      "exit_code": 10,
+      "retryable": false,
+      "description": "The chosen sandbox does not work on this system."
+    },
+    {
+      "kind": "daemon",
+      "exit_code": 11,
+      "retryable": false,
+      "description": "The hexud daemon command failed."
+    },
+    {
+      "kind": "locked",
+      "exit_code": 12,
+      "retryable": true,
+      "description": "Another hexu is changing the installation."
+    }
+  ]
+}

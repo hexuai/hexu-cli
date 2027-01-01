@@ -1,0 +1,707 @@
+use serde_json::{Value, json};
+use std::{
+    net::{TcpListener, TcpStream},
+    process::{Command, Output},
+    thread,
+    time::Duration,
+};
+use tempfile::TempDir;
+use tungstenite::{Message, WebSocket};
+const BIN: &str = env!("CARGO_BIN_EXE_hexu");
+
+fn isolated(root: &TempDir) -> Command {
+    let mut cmd = Command::new(BIN);
+    cmd.env("HOME", root.path())
+        .env("XDG_STATE_HOME", root.path().join("state"))
+        .env("USERPROFILE", root.path())
+        .env("HEXU_PREFIX", root.path())
+        .env("PASEO_HOME", root.path().join("daemon"))
+        .env_remove("PASEO_PASSWORD")
+        .env_remove("HEXU_UPDATED")
+        .env_remove("PASEO_HOST")
+        .env_remove("HEXU_APPIMAGE_PATH")
+        .env_remove("HEXU_DEBUG");
+    cmd
+}
+fn json_output(out: Output) -> Value {
+    assert!(out.status.success(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+type Socket = WebSocket<TcpStream>;
+fn receive(socket: &mut Socket) -> Value {
+    serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap()
+}
+fn send(socket: &mut Socket, msg: Value) {
+    socket
+        .send(Message::text(
+            json!({"type":"session","message":msg}).to_string(),
+        ))
+        .unwrap();
+}
+fn daemon(listener: TcpListener) -> Socket {
+    let (stream, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut socket = tungstenite::accept(stream).unwrap();
+    let hello = receive(&mut socket);
+    assert_eq!(hello["type"], "hello");
+    assert_eq!(
+        hello["sessionPermissions"],
+        json!(["workspace.read", "daemon.read"])
+    );
+    assert_eq!(hello["protocolVersion"], 1);
+    send(
+        &mut socket,
+        json!({"type":"status","payload":{"status":"server_info","serverId":"test"}}),
+    );
+    socket
+}
+fn host(listener: &TcpListener) -> String {
+    format!("ws://{}/ws", listener.local_addr().unwrap())
+}
+#[test]
+fn list_terminals_over_websocket() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let mut ws = daemon(l);
+        let request = &receive(&mut ws)["message"];
+        assert_eq!(request["type"], "list_terminals_request");
+        assert_eq!(request["workspaceId"], "w");
+        send(
+            &mut ws,
+            json!({"type":"list_terminals_response","payload":{"requestId":request["requestId"],"terminals":[{"id":"t","workspaceId":"w","exitCode":12}]}}),
+        );
+    });
+    let out = isolated(&tmp)
+        .args(["term", "list", "--workspace", "w", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    let row = &json_output(out)["items"][0];
+    assert_eq!(row["id"], "t");
+    assert_eq!(row["exit_code"], 12);
+    assert_eq!(row["status"], "exited")
+}
+#[test]
+fn failed_requests_are_not_replayed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let mut ws = daemon(l);
+        let _ = receive(&mut ws);
+        ws.close(None).unwrap();
+    });
+    let out = isolated(&tmp)
+        .args(["term", "list", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(out.status.code(), Some(11));
+    assert!(String::from_utf8(out.stderr).unwrap().contains("closed"));
+}
+fn subscriptions(ws: &mut Socket) {
+    for _ in 0..4 {
+        let msg = receive(ws);
+        let t = msg["message"]["type"].as_str().unwrap();
+        assert!(matches!(
+            t,
+            "session.events.set_subscription.request"
+                | "fetch_agents_request"
+                | "fetch_workspaces_request"
+                | "subscribe_terminals_request"
+        ));
+    }
+}
+fn event(id: &str) -> Value {
+    json!({"type":"agent_attention_required","payload":{"agentId":id,"workspaceId":"workspace","title":"A\nB"}})
+}
+#[test]
+fn events_are_read_only_filtered_ndjson() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let mut ws = daemon(l);
+        subscriptions(&mut ws);
+        for id in ["a1", "b2", "a3"] {
+            send(&mut ws, event(id))
+        }
+        ws.close(None).unwrap();
+    });
+    let out = isolated(&tmp)
+        .args([
+            "events",
+            "--agent",
+            "A",
+            "--type",
+            "agent_*",
+            "--workspace",
+            "work",
+            "--host",
+            &url,
+        ])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let rows = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["agent_id"], "a1");
+    assert_eq!(rows[1]["agent_id"], "a3");
+    assert_eq!(rows[0]["payload"]["title"], "A\nB")
+}
+#[cfg(unix)]
+#[test]
+fn events_stop_on_interrupt_or_closed_pipe() {
+    for interrupt in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let mut child = isolated(&tmp)
+            .args(["events", "--host", &url])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut socket = daemon(l);
+        subscriptions(&mut socket);
+        let close = if interrupt {
+            assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+            socket.read().unwrap()
+        } else {
+            drop(child.stdout.take());
+            // A process that another thread starts has the pipe for a moment too, so the first event may
+            // still find a reader.
+            let wait = Some(Duration::from_millis(100));
+            socket.get_mut().set_read_timeout(wait).unwrap();
+            let mut tries = 0..50;
+            let close = tries.find_map(|_| {
+                send(&mut socket, event("a"));
+                socket.read().ok()
+            });
+            close.expect("hexu ends")
+        };
+        assert!(close.is_close());
+        assert!(child.wait().unwrap().success())
+    }
+}
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod releases {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::{
+        fs,
+        io::{BufRead, BufReader, Write},
+    };
+    const TAG: &str = "hexu-v900.1.2-3";
+    const SCRIPT: &str = "#!/bin/sh\n[ \"$1\" = schema ] && echo '{\"version\":\"hexu-v900.1.2-3\"}' || echo hexu-v900.1.2-3\n";
+    fn serve(l: TcpListener, count: usize, program: &str, checksum: &str) {
+        for _ in 0..count {
+            let (mut stream, _) = l.accept().unwrap();
+            let mut input = BufReader::new(&stream);
+            let mut line = String::new();
+            input.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap();
+            for header in input.lines() {
+                if header.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let mut status = "200 OK";
+            let body = if path.contains("/repos/") {
+                json!([{"tag_name":TAG,"assets":[{"name":"hexu-linux-x64"}]},
+ {"tag_name":"hexu-v999.0.0","draft":true,"assets":[{"name":"hexu-linux-x64"}]},
+ {"tag_name":"v5.1.2-hexu-3","assets":[{"name":"hexud-linux-x64"}]},
+ {"tag_name":"hexu-ui-v3.0.1","assets":[{"name":"hexu-ui-linux-x64.AppImage"}]}])
+                .to_string()
+            } else if path.ends_with("/latest") {
+                status = "302 Found\r\nLocation: /maci0/hexu/releases/tag/v5.0.0-hexu-1";
+                String::new()
+            } else if path.ends_with("/hexu-ui-v3.0.1/hexu-ui-linux-x64.AppImage.sha256") {
+                "f".repeat(64)
+            } else if path.ends_with("/hexu-v900.1.2-3/hexu-linux-x64.sha256") {
+                format!("{checksum}  hexu-linux-x64\n")
+            } else {
+                assert!(path.ends_with("/hexu-v900.1.2-3/hexu-linux-x64"));
+                program.to_owned()
+            };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap()
+        }
+    }
+    #[test]
+    fn independent_tracks_and_appimage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let server = thread::spawn(move || serve(l, 4, SCRIPT, &"a".repeat(64)));
+        let j = json_output(
+            isolated(&tmp)
+                .env("HEXU_GITHUB", url)
+                .args(["upgrade", "--check", "--appimage", "--json"])
+                .output()
+                .unwrap(),
+        );
+        server.join().unwrap();
+        assert_eq!(j["tag"], "v5.1.2-hexu-3");
+        assert_eq!(j["hexu_tag"], TAG);
+        assert_eq!(j["hexu_ui_tag"], "hexu-ui-v3.0.1");
+        assert_eq!(j["update_available"], true);
+        assert!(!tmp.path().join("opt").exists())
+    }
+    #[test]
+    fn sha_and_version_gate_atomic_self_replacement() {
+        for (program, valid, code) in [
+            (SCRIPT, false, 7),
+            ("#!/bin/sh\necho wrong\n", true, 9),
+            (SCRIPT, true, 0),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let target = tmp.path().join("hexu");
+            fs::copy(BIN, &target).unwrap();
+            let original = fs::metadata(&target).unwrap().len();
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let sum = if valid {
+                format!("{:x}", Sha256::digest(program.as_bytes()))
+            } else {
+                "0".repeat(64)
+            };
+            let server = thread::spawn(move || serve(l, 3, program, &sum));
+            let out = Command::new(&target)
+                .env("HEXU_GITHUB", url)
+                .env("HEXU_PREFIX", tmp.path())
+                .env("PASEO_HOME", tmp.path().join("daemon"))
+                .env_remove("HEXU_UPDATED")
+                .args(["update", "--only", "hexu", "--json"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{out:?}");
+            server.join().unwrap();
+            assert!(
+                fs::read(tmp.path().join("opt/.hexu.lock"))
+                    .unwrap()
+                    .is_empty()
+            );
+            if code == 0 {
+                assert_eq!(json_output(out)["hexu_changed"], true);
+                assert_eq!(fs::read_to_string(target).unwrap(), SCRIPT)
+            } else {
+                assert_eq!(fs::metadata(&target).unwrap().len(), original);
+                assert!(
+                    Command::new(target)
+                        .arg("--version")
+                        .output()
+                        .unwrap()
+                        .status
+                        .success()
+                )
+            }
+        }
+    }
+    #[test]
+    fn stalled_release_check_exits_cleanly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let out = isolated(&tmp)
+            .env("HEXU_GITHUB", url)
+            .args(["update", "--check", "--only-daemon"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(6), "{out:?}");
+        let e: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(e["error"]["kind"], "timeout")
+    }
+
+    #[test]
+    fn stalled_checksum_body_times_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            serve(l.try_clone().unwrap(), 1, SCRIPT, "");
+            let (mut stream, _) = l.accept().unwrap();
+            let input = BufReader::new(&stream);
+            for s in input.lines() {
+                if s.unwrap().is_empty() {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\na")
+                .unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut buf = [0; 1];
+            assert_eq!(std::io::Read::read(&mut stream, &mut buf).unwrap(), 0);
+        });
+        let out = isolated(&tmp)
+            .env("HEXU_GITHUB", url)
+            .args(["update", "--check", "--only-hexu"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(6), "{out:?}");
+        server.join().unwrap();
+    }
+}
+
+fn error_output(out: Output, code: i32) -> Value {
+    assert_eq!(out.status.code(), Some(code), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].clone()
+}
+
+#[test]
+fn daemon_endpoint_failure_identifies_flag_environment_and_local_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let e = error_output(
+        isolated(&tmp)
+            .args(["term", "list", "--host", "127.0.0.1:0"])
+            .output()
+            .unwrap(),
+        2,
+    );
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("--host: daemon port")
+    );
+    assert!(e["hint"].as_str().unwrap().contains("hexu term list --host"));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let e = error_output(
+        isolated(&tmp)
+            .env("PASEO_HOST", format!("ws://user:example-secret@{addr}/ws"))
+            .args(["term", "list"])
+            .output()
+            .unwrap(),
+        5,
+    );
+    assert!(e["message"].as_str().unwrap().contains("PASEO_HOST"));
+    assert!(!e.to_string().contains("example-secret"));
+    assert!(e["hint"].as_str().unwrap().contains("hexu term list --host"));
+
+    let home = tmp.path().join("daemon");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("config.json"),
+        json!({"daemon":{"listen":addr.to_string()}}).to_string(),
+    )
+    .unwrap();
+    let e = error_output(isolated(&tmp).args(["term", "list"]).output().unwrap(), 5);
+    assert!(e["message"].as_str().unwrap().contains("cannot connect"));
+    assert!(e["hint"].as_str().unwrap().contains("hexu start"));
+}
+
+#[test]
+fn corrupt_pid_lock_points_to_doctor_and_explicit_host_can_bypass_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("daemon");
+    std::fs::create_dir(&home).unwrap();
+    let lock = home.join("paseo.pid");
+    for raw in ["{", "[]"] {
+        std::fs::write(&lock, raw).unwrap();
+        let e = error_output(isolated(&tmp).args(["term", "list"]).output().unwrap(), 8);
+        assert!(e["message"].as_str().unwrap().contains("paseo.pid"));
+        assert!(e["hint"].as_str().unwrap().contains("hexu doctor"));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), raw);
+    }
+
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let mut ws = daemon(l);
+        let request = receive(&mut ws);
+        send(
+            &mut ws,
+            json!({"type":"list_terminals_response",
+            "payload":{"requestId":request["message"]["requestId"],"terminals":[]}}),
+        );
+    });
+    let out = isolated(&tmp)
+        .args(["term", "list", "--host", &url])
+        .output()
+        .unwrap();
+    assert_eq!(json_output(out)["items"], json!([]));
+    server.join().unwrap();
+}
+
+#[test]
+fn handshake_rejections_offer_authentication_and_version_recovery() {
+    for (frame, expected, hint) in [
+        (
+            json!({"type":"hello.rejected","reason":"incorrect_password"}),
+            "incorrect_password",
+            "PASEO_PASSWORD",
+        ),
+        (
+            json!({"type":"hello.rejected","reason":"incompatible_protocol"}),
+            "incompatible_protocol",
+            "hexu update --check",
+        ),
+        (
+            json!({"type":"hello.challenge"}),
+            "paired device key authentication",
+            "hexu term list",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let (stream, _) = l.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            assert_eq!(receive(&mut ws)["type"], "hello");
+            ws.send(Message::text(frame.to_string())).unwrap();
+        });
+        let out = isolated(&tmp)
+            .args(["term", "list", "--host", &url])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let e = error_output(out, 11);
+        assert!(e["message"].as_str().unwrap().contains(expected), "{e}");
+        assert!(e["hint"].as_str().unwrap().contains(hint), "{e}");
+    }
+}
+
+#[test]
+fn malformed_events_fail_instead_of_exiting_successfully() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let mut ws = daemon(l);
+        subscriptions(&mut ws);
+        ws.send(Message::text("{")).unwrap();
+    });
+    let out = isolated(&tmp)
+        .args(["events", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    let e = error_output(out, 11);
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid WebSocket JSON")
+    );
+    assert!(e["hint"].as_str().unwrap().contains("hexu doctor"));
+}
+
+fn mutable_terminal(listener: TcpListener, terminals: Value) -> Socket {
+    let (stream, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut ws = tungstenite::accept(stream).unwrap();
+    assert_eq!(receive(&mut ws)["type"], "hello");
+    send(
+        &mut ws,
+        json!({"type":"status","payload":{"status":"server_info"}}),
+    );
+    let request = receive(&mut ws);
+    send(
+        &mut ws,
+        json!({"type":"list_terminals_response","payload":{
+            "requestId":request["message"]["requestId"],"terminals":terminals
+        }}),
+    );
+    ws
+}
+
+#[test]
+fn invalid_terminal_list_fails_instead_of_reporting_no_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || mutable_terminal(l, json!(null)));
+    let out = isolated(&tmp)
+        .args(["term", "list", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    let e = error_output(out, 11);
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid terminal list")
+    );
+}
+
+#[test]
+fn term_send_does_not_report_success_after_disconnect() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let mut ws = mutable_terminal(l, json!([{"id":"t"}]));
+        assert_eq!(receive(&mut ws)["message"]["type"], "terminal_input");
+        ws.close(None).unwrap();
+    });
+    let out = isolated(&tmp)
+        .args(["term", "send", "t", "hello", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    let e = error_output(out, 11);
+    assert!(e["hint"].as_str().unwrap().contains("hexu term list"));
+}
+
+#[test]
+fn terminal_kill_requires_confirmation_and_reports_refused_orphan_kills() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (target, orphan) in [("t", false), ("--orphans", true)] {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let mut ws = mutable_terminal(l, json!([{"id":"t","orphaned":true}]));
+            if orphan {
+                let request = receive(&mut ws);
+                assert_eq!(request["message"]["type"], "fetch_workspaces_request");
+                send(
+                    &mut ws,
+                    json!({"type":"fetch_workspaces_response","payload":{
+                        "requestId":request["message"]["requestId"],"workspaces":[]
+                    }}),
+                );
+            }
+            let request = receive(&mut ws);
+            assert_eq!(request["message"]["type"], "kill_terminal_request");
+            let mut payload = json!({"requestId":request["message"]["requestId"]});
+            if orphan {
+                payload["success"] = json!(false);
+            }
+            send(
+                &mut ws,
+                json!({"type":"kill_terminal_response","payload":payload}),
+            );
+        });
+        let mut cmd = isolated(&tmp);
+        cmd.args(["term", "kill", target, "--host", &url]);
+        if orphan {
+            cmd.args(["-otext"]);
+        }
+        let out = cmd.output().unwrap();
+        server.join().unwrap();
+        if orphan {
+            assert!(out.status.success(), "{out:?}");
+            assert!(
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .contains("failed to kill t")
+            );
+        } else {
+            let e = error_output(out, 11);
+            assert!(e["message"].as_str().unwrap().contains("did not confirm"));
+            assert!(e["hint"].as_str().unwrap().contains("hexu term list"));
+        }
+    }
+}
+
+#[test]
+fn term_wait_rejects_ambiguous_cached_labels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("daemon");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("hexu-term-state.json"),
+        json!({"terminals":{
+            "trm_a":{"id":"trm_a","label":"build","exitCode":0},
+            "trm_b":{"id":"trm_b","label":"build","exitCode":1}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let mut ws = daemon(l);
+        let request = receive(&mut ws);
+        send(
+            &mut ws,
+            json!({"type":"list_terminals_response","payload":{
+                "requestId":request["message"]["requestId"],"terminals":[]
+            }}),
+        );
+    });
+    let out = isolated(&tmp)
+        .args(["term", "wait", "build", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    let e = error_output(out, 4);
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("matches multiple terminals")
+    );
+}
+
+#[test]
+fn term_kill_passes_workspace_filter_when_resolving_a_label() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || {
+        let (stream, _) = l.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        assert_eq!(receive(&mut ws)["type"], "hello");
+        send(
+            &mut ws,
+            json!({"type":"status","payload":{"status":"server_info"}}),
+        );
+        let request = receive(&mut ws);
+        assert_eq!(request["message"]["workspaceId"], "selected");
+        send(
+            &mut ws,
+            json!({"type":"list_terminals_response","payload":{
+                "requestId":request["message"]["requestId"],"terminals":[{"id":"t","title":"build"}]
+            }}),
+        );
+        let request = receive(&mut ws);
+        assert_eq!(request["message"]["terminalId"], "t");
+        send(
+            &mut ws,
+            json!({"type":"kill_terminal_response","payload":{
+                "requestId":request["message"]["requestId"],"success":true
+            }}),
+        );
+    });
+    let out = isolated(&tmp)
+        .args([
+            "term",
+            "kill",
+            "build",
+            "--workspace",
+            "selected",
+            "--host",
+            &url,
+        ])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert_eq!(json_output(out)["killed"], true);
+}

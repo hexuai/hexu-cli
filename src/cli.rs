@@ -1,0 +1,577 @@
+use super::*;
+use std::collections::HashMap;
+static SPEC: LazyLock<Json> = LazyLock::new(|| {
+    let mut raw = Vec::new();
+    flate2::read::DeflateDecoder::new(
+        include_bytes!(concat!(env!("OUT_DIR"), "/commands.json.deflate")).as_slice(),
+    )
+    .read_to_end(&mut raw)
+    .unwrap();
+    serde_json::from_slice(&raw).unwrap()
+});
+fn commands() -> &'static [Json] {
+    SPEC.arr("commands")
+}
+fn globals() -> &'static [Json] {
+    SPEC.arr("global_args")
+}
+fn name(j: &Json) -> &str {
+    j.s("name")
+}
+fn strings(a: &[Json]) -> Vec<&str> {
+    a.iter().filter_map(Json::as_str).collect()
+}
+fn find(words: &[String]) -> Option<(&'static Json, usize)> {
+    (1..=words.len().min(2)).rev().find_map(|n| {
+        let q = words[..n].join(" ");
+        commands()
+            .iter()
+            .find(|j| name(j) == q || j.arr("aliases").iter().any(|v| v == &q))
+            .map(|j| (j, n))
+    })
+}
+fn find_exact(words: &[String]) -> Option<(&'static Json, usize)> {
+    find(words).filter(|&(_, n)| n == words.len())
+}
+pub fn closest<'a>(word: &str, known: &[&'a str]) -> Option<&'a str> {
+    let mut prefix = known
+        .iter()
+        .copied()
+        .filter(|v| word.len() > 1 && v.starts_with(word));
+    if let Some(one) = prefix.next()
+        && prefix.next().is_none()
+    {
+        return Some(one);
+    }
+    known
+        .iter()
+        .map(|&v| {
+            let mut row: Vec<_> = (0..=v.len()).collect();
+            for (i, a) in word.bytes().enumerate() {
+                let mut diag = i;
+                row[0] = i + 1;
+                for (j, b) in v.bytes().enumerate() {
+                    let prev = row[j + 1];
+                    row[j + 1] = (prev.min(row[j]) + 1).min(diag + usize::from(a != b));
+                    diag = prev;
+                }
+            }
+            (row[v.len()], v)
+        })
+        .min_by_key(|x| x.0)
+        .filter(|x| x.0 <= (word.len() / 3).max(1))
+        .map(|x| x.1)
+}
+fn unknown(s: &str) -> Error {
+    let all = commands()
+        .iter()
+        .flat_map(|c| std::iter::once(name(c)).chain(strings(c.arr("aliases"))))
+        .collect::<Vec<_>>();
+    usage(format!("unknown command \"{s}\""))
+        .hint(closest(s, &all).map_or("see: hexu help".into(), |v| format!("did you mean: hexu {v}")))
+}
+fn synopsis(c: &Json) -> String {
+    let mut out = format!("hexu {}", name(c));
+    for a in c.arr("args") {
+        if name(a).starts_with('-') {
+            continue;
+        }
+        out += &if a.yes("required") {
+            format!(" <{}>", name(a))
+        } else {
+            format!(" [{}]", name(a))
+        };
+        if a.s("type").ends_with("[]") {
+            out += "..."
+        }
+    }
+    out += " [options]";
+    out
+}
+fn table(rows: impl IntoIterator<Item = (String, String)>) -> String {
+    let rows: Vec<_> = rows.into_iter().collect();
+    let width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
+    rows.iter()
+        .map(|(a, b)| format!("  {a:width$}  {b}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+fn opts(args: &[Json]) -> String {
+    table(
+        args.iter()
+            .filter(|j| name(j).starts_with('-'))
+            .chain(globals())
+            .map(|j| {
+                let short = j["short"]
+                    .as_str()
+                    .map_or("    ".into(), |v| format!("{v}, "));
+                let ty = if j["enum"].is_array() {
+                    strings(j.arr("enum")).join("|")
+                } else {
+                    j.s("type").into()
+                };
+                let suffix = if ty == "boolean" {
+                    String::new()
+                } else {
+                    format!(" <{ty}>")
+                };
+                (
+                    format!("{short}{}{suffix}", name(j)),
+                    j.s("description").into(),
+                )
+            }),
+    )
+}
+fn title(c: &Json) -> &str {
+    c.s("description")
+        .split_once(". ")
+        .map_or_else(|| c.s("description").trim_end_matches('.'), |x| x.0)
+}
+fn help(words: &[String], p: &Paths) -> Result<String> {
+    if words.is_empty() {
+        let list = table(commands().iter().map(|j| {
+            (
+                (if name(j) == "update" {
+                    "update, upgrade"
+                } else {
+                    name(j)
+                })
+                .into(),
+                title(j).into(),
+            )
+        }));
+        let examples = table([
+            ("hexu install".into(), "install the latest release".into()),
+            ("hexu start".into(), "start the daemon".into()),
+            ("hexu config set memory 16G".into(), "limit its memory".into()),
+        ]);
+        return Ok(format!(
+            "hexu installs and runs hexud, its background service. It is experimental and currently runs Paseo.\n\nUSAGE\n  hexu <command> [options]\n\nEXAMPLES\n{examples}\n\nCOMMANDS\n{list}\n\nOPTIONS\n{}\n\nENVIRONMENT\n  HEXU_PREFIX  where to install, now {}\n  HEXU_DEBUG   set to 1 for the stack trace of an error\n\nHelp for a command: hexu help <command>\nDocs: https://github.com/maci0/hexu#install\nIssues: https://github.com/maci0/hexu/issues",
+            opts(&[]),
+            p.prefix.display()
+        ));
+    }
+    let q = words.join(" ");
+    let group = commands()
+        .iter()
+        .filter(|c| name(c).starts_with(&format!("{q} ")))
+        .collect::<Vec<_>>();
+    if let Some(first) = group.first() {
+        return Ok(format!(
+            "COMMANDS\n{}\n\nHelp for one: hexu help {}",
+            table(group.iter().map(|c| (synopsis(c), title(c).into()))),
+            name(first)
+        ));
+    }
+    let (cmd, _) = find_exact(words).ok_or_else(|| unknown(&q))?;
+    let mut msg = format!(
+        "{}\n\nUSAGE\n  {}\n\nEXAMPLES\n  {}",
+        cmd.s("description"),
+        synopsis(cmd),
+        strings(cmd.arr("examples")).join("\n  ")
+    );
+    let args = table(
+        cmd.arr("args")
+            .iter()
+            .filter(|j| !name(j).starts_with('-'))
+            .map(|j| {
+                let mut d = j.s("description").to_owned();
+                if j["enum"].is_array() {
+                    d += &format!(": {}", strings(j.arr("enum")).join(", "))
+                }
+                (name(j).into(), d)
+            }),
+    );
+    if !args.is_empty() {
+        msg += &format!("\n\nARGUMENTS\n{args}")
+    }
+    msg += &format!("\n\nOPTIONS\n{}", opts(cmd.arr("args")));
+    if cmd["aliases"].is_array() {
+        msg += &format!(
+            "\n\nALSO\n  hexu {}",
+            strings(cmd.arr("aliases")).join(", hexu ")
+        )
+    }
+    Ok(msg)
+}
+#[derive(Default, Debug)]
+pub struct Cli {
+    pub command: String,
+    args: HashMap<String, String>,
+    pub words: Vec<String>,
+    pub json: bool,
+    pub quiet: bool,
+}
+impl Cli {
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.args.get(key).map(String::as_str)
+    }
+    pub fn has(&self, key: &str) -> bool {
+        self.args.contains_key(key)
+    }
+    pub fn arg(&self, key: &str) -> &str {
+        self.get(key).unwrap_or_default()
+    }
+    pub fn parse(&mut self, argv: Vec<String>) -> Result {
+        let mut known: Vec<_> = globals().iter().collect();
+        for arg in commands().iter().flat_map(|c| c.arr("args")) {
+            if name(arg).starts_with('-') && !known.iter().any(|a| name(a) == name(arg)) {
+                known.push(arg)
+            }
+        }
+        let lookup = |k: &str| {
+            known
+                .iter()
+                .copied()
+                .find(|a| name(a) == k || a.s("short") == k)
+        };
+        let auto_json = !io::stdout().is_terminal();
+        self.json = auto_json;
+        let mut words = vec![];
+        // Determine output even when an earlier argument is invalid.
+        for scan in [true, false] {
+            words.clear();
+            let mut it = argv.iter().peekable();
+            while let Some(a) = it.next() {
+                if a == "--" {
+                    words.extend(it.cloned());
+                    break;
+                }
+                if a == "-" || !a.starts_with('-') {
+                    words.push(a.clone());
+                    if words.len() == 3 && words[0] == "term" && words[1] == "run" {
+                        words.extend(it.cloned());
+                        break;
+                    }
+                    continue;
+                }
+                let (mut key, mut value) = a
+                    .split_once('=')
+                    .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
+                if let Some(v) = key.strip_prefix("-o")
+                    && !v.is_empty()
+                    && v.bytes().all(|b| b.is_ascii_lowercase())
+                {
+                    key = "-o";
+                    value = Some(v)
+                }
+                let Some(opt) = lookup(key) else {
+                    if scan {
+                        continue;
+                    }
+                    return Err(usage(format!("unknown option {key}")).hint(
+                        closest(key, &known.iter().map(|v| name(v)).collect::<Vec<_>>())
+                            .map_or("see: hexu help".into(), |v| format!("did you mean: {v}")),
+                    ));
+                };
+                let canonical = name(opt);
+                let ty = opt.s("type");
+                if ty == "boolean" {
+                    if scan {
+                        if a == "--json" {
+                            self.json = true
+                        }
+                        continue;
+                    }
+                    if value.is_some() {
+                        return Err(usage(format!("{key} takes no value")));
+                    }
+                    value = Some("true")
+                } else {
+                    let target = matches!(key, "--home" | "--host");
+                    if value.is_none()
+                        && it
+                            .peek()
+                            .is_some_and(|s| s.as_str() == "-" || !s.starts_with('-'))
+                    {
+                        value = it.next().map(String::as_str)
+                    }
+                    if scan {
+                        if canonical == "--output" {
+                            match value {
+                                Some("auto") => self.json = auto_json,
+                                Some("json") => self.json = true,
+                                Some("text") => self.json = false,
+                                _ => {}
+                            }
+                        }
+                        continue;
+                    }
+                    let v = value
+                        .filter(|s| !s.is_empty() && (!target || !s.trim().is_empty()))
+                        .ok_or_else(|| usage(format!("{key} needs a value")))?;
+                    if opt["enum"].is_array() && !opt.arr("enum").iter().any(|x| x == v) {
+                        return Err(usage(format!(
+                            "{key} is {}, not \"{v}\"",
+                            strings(opt.arr("enum")).join(", ")
+                        )));
+                    }
+                    if ty == "integer"
+                        && (!v.bytes().all(|b| b.is_ascii_digit())
+                            || v.parse::<u64>().unwrap_or(u64::MAX) > 9007199254740991)
+                    {
+                        return Err(usage(format!("{key} needs a nonnegative integer")));
+                    }
+                    if ty == "number" && !v.parse::<f64>().is_ok_and(|x| x.is_finite() && x > 0.) {
+                        return Err(usage(format!("{key} needs a positive number")));
+                    }
+                }
+                self.args
+                    .insert(canonical[2..].into(), value.unwrap().into());
+            }
+        }
+        self.quiet = self.has("quiet");
+        if self.has("version") {
+            self.command = "version".into();
+            return Ok(());
+        }
+        if words.is_empty() {
+            words.push("help".into())
+        }
+        if words[0] == "settings" {
+            words[0] = "config".into()
+        }
+        let found = find(&words);
+        if self.has("help") {
+            self.command = "help".into();
+            self.words = match found {
+                Some((j, _)) if name(j) == "help" => words[1..].to_vec(),
+                Some((j, _)) if !j.arr("aliases").iter().any(|v| v == &words.join(" ")) => {
+                    name(j).split(' ').map(String::from).collect()
+                }
+                _ => words,
+            };
+            return Ok(());
+        }
+        let (cmd, n) = found.ok_or_else(|| {
+            let group = &words[0];
+            if commands()
+                .iter()
+                .any(|c| name(c).starts_with(&format!("{group} ")))
+            {
+                let err = if words.len() == 1 {
+                    usage(format!("missing subcommand for hexu {group}"))
+                } else {
+                    unknown(&words.join(" "))
+                };
+                err.hint(format!("see: hexu {group} --help"))
+            } else {
+                unknown(&words.join(" "))
+            }
+        })?;
+        self.command = name(cmd).into();
+        let rest = &words[n..];
+        if n == 1 && words[0] == "config" && !rest.is_empty() {
+            let k = &rest[0];
+            let q = format!("config {k}");
+            if settings::definition(k).is_some() {
+                return Err(usage(format!("unknown command \"{q}\"")).hint(format!(
+                    "did you mean: hexu config {}",
+                    rest.get(1)
+                        .map_or(format!("get {k}"), |v| format!("set {k} {v}"))
+                )));
+            }
+            return Err(unknown(&q));
+        }
+        if matches!(name(cmd), "schema" | "help") {
+            self.words = rest.to_vec();
+            if self.words.first().is_some_and(|w| w == "settings") {
+                self.words[0] = "config".into()
+            }
+            return Ok(());
+        }
+        let invalid = |msg: String| usage(msg).hint(format!("see: hexu {} --help", name(cmd)));
+        let mut positionals = Vec::new();
+        let mut tail = rest;
+        for a in cmd.arr("args").iter().filter(|a| !name(a).starts_with('-')) {
+            if a.yes("required") && tail.is_empty() {
+                return Err(invalid(format!("missing <{}>", name(a))));
+            }
+            if a.s("type").ends_with("[]") {
+                self.words = tail.to_vec();
+                tail = &[];
+                break;
+            }
+            if let Some((v, t)) = tail.split_first() {
+                positionals.push((name(a).to_string(), v.clone()));
+                tail = t;
+            }
+        }
+        if let Some(extra) = tail.first() {
+            return Err(invalid(format!("unexpected argument \"{extra}\"")));
+        }
+        for a in &known[globals().len()..] {
+            let k = name(a);
+            if self.has(&k[2..]) && !cmd.arr("args").iter().any(|v| name(v) == k) {
+                return Err(invalid(format!("hexu {} takes no {k}", name(cmd))));
+            }
+        }
+        self.args.extend(positionals);
+        if name(cmd) == "pair" && self.has("home") && self.has("host") {
+            return Err(usage("choose either --home or --host"));
+        }
+        for k in ["hexu", "ui", "daemon"] {
+            if self.has(&format!("only-{k}")) && self.args.insert("only".into(), k.into()).is_some()
+            {
+                return Err(usage("choose only one update target"));
+            }
+        }
+        Ok(())
+    }
+    pub fn describe(&self, p: &Paths) -> Result {
+        if self.command == "help" {
+            return write_description(help(&self.words, p)?);
+        }
+        let q = self.words.join(" ");
+        let mut d = SPEC.clone();
+        d["version"] = json!(VERSION);
+        let exact = find_exact(&self.words).map(|(cmd, _)| name(cmd));
+        let list = d["commands"].as_array_mut().unwrap();
+        list.retain(|j| {
+            q.is_empty()
+                || name(j) == q
+                || name(j).starts_with(&format!("{q} "))
+                || exact == Some(name(j))
+        });
+        if list.is_empty() {
+            return Err(unknown(&q));
+        }
+        for j in list {
+            j.as_object_mut().unwrap().shift_remove("examples");
+        }
+        write_description(format_args!("{d:#}"))
+    }
+    pub fn note(&self, msg: impl std::fmt::Display) {
+        if !self.quiet {
+            eprintln!("{msg}")
+        }
+    }
+    pub fn emit(&self, data: Json, text: impl std::fmt::Display) -> Result {
+        self.write_output(data, text)?;
+        Ok(())
+    }
+    pub fn write_output(&self, data: Json, text: impl std::fmt::Display) -> io::Result<()> {
+        if self.json {
+            writeln!(io::stdout(), "{data}")
+        } else {
+            writeln!(io::stdout(), "{text}")
+        }
+    }
+    pub fn report(&self, mut e: Error) -> i32 {
+        if e.kind == "usage" && e.hint.is_none() {
+            e.hint = Some("see: hexu --help".into());
+        }
+        if var("HEXU_DEBUG").is_some() {
+            eprintln!("{e:?}\n{}", std::backtrace::Backtrace::force_capture())
+        }
+        if self.json {
+            let mut obj = json!({"kind":e.kind,"message":e.message});
+            if let Some(h) = e.hint {
+                obj["hint"] = json!(h)
+            }
+            eprintln!("{}", json!({"error":obj}));
+        } else {
+            warn(e.message);
+            if let Some(h) = e.hint {
+                eprintln!("{h}")
+            }
+        }
+        SPEC.arr("errors")
+            .iter()
+            .find(|j| j["kind"] == e.kind)
+            .and_then(|j| j["exit_code"].as_i64())
+            .unwrap_or(1) as i32
+    }
+}
+
+pub fn write_description(text: impl std::fmt::Display) -> Result {
+    match writeln!(io::stdout(), "{text}") {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn parse(args: &[&str]) -> Result<Cli> {
+        let mut cli = Cli::default();
+        cli.parse(args.iter().map(|v| v.to_string()).collect())?;
+        Ok(cli)
+    }
+    #[test]
+    fn forwarded_command_owns_all_trailing_options() {
+        for start in [
+            ["term", "run", "--label", "build"],
+            ["term", "run", "--json", "--"],
+        ] {
+            let mut input = start.to_vec();
+            input.extend(["sh", "-c", "--host", "--help", "--", "--quiet"]);
+            let c = parse(&input).unwrap();
+            assert_eq!(c.words, &input[4..]);
+            assert_eq!(c.command, "term run");
+            assert!(!c.quiet);
+        }
+    }
+    #[test]
+    fn component_selection() {
+        for target in ["hexu", "ui", "daemon", "hexu-ui", "hexud"] {
+            let c = parse(&["upgrade", "--only", target, "--check"]).unwrap();
+            assert_eq!(c.command, "update");
+            assert_eq!(c.arg("only"), target);
+            assert!(c.has("check"));
+        }
+        for key in ["hexu", "ui", "daemon"] {
+            let flag = format!("--only-{key}");
+            assert_eq!(parse(&["update", &flag]).unwrap().arg("only"), key);
+            assert!(parse(&["update", &flag, "--only", key]).is_err());
+        }
+    }
+    #[test]
+    fn output_selection_and_positionals() {
+        assert!(!parse(&["-o=text", "pair"]).unwrap().json);
+        assert!(
+            parse(&["--output", "text", "--json", "status"])
+                .unwrap()
+                .json
+        );
+        assert_eq!(
+            parse(&["term", "send", "id", "--literal", "--", "-x"])
+                .unwrap()
+                .words,
+            ["-x"]
+        );
+        assert_eq!(parse(&["ssh", "host"]).unwrap().arg("host"), "host");
+        assert!(parse(&["ssh", "host", "--host", "second"]).is_err());
+        assert!(parse(&["pair", "--home", "   "]).is_err());
+        assert!(parse(&["logs", "--lines", "9007199254740992"]).is_err());
+    }
+    #[test]
+    fn exit_codes_are_unique_and_contiguous() {
+        assert_eq!(SPEC.arr("errors").len(), 12);
+        for (i, kind) in [
+            "internal",
+            "usage",
+            "not_found",
+            "conflict",
+            "unavailable",
+            "timeout",
+            "checksum",
+            "parse",
+            "io",
+            "unsupported",
+            "daemon",
+            "locked",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                SPEC.arr("errors")
+                    .iter()
+                    .any(|e| e["kind"] == kind && e["exit_code"] == i + 1)
+            )
+        }
+    }
+}

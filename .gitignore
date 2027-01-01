@@ -1,0 +1,7 @@
+/target
+/installer/target
+/builds
+/dist
+/.scratch
+*.profraw
+*.profdata

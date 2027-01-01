@@ -1,0 +1,409 @@
+#!/bin/sh
+set -eu
+
+REPO="${HEXU_REPO:-maci0/hexu}"
+PREFIX="${HEXU_PREFIX:-$HOME/.local}"
+BIN_DIR="$PREFIX/bin"
+
+os="$(uname -s)"
+arch="$(uname -m)"
+
+case "$os/$arch" in
+  Linux/x86_64|Linux/amd64)
+    host="linux-x64"
+    ;;
+  Darwin/arm64)
+    host="darwin-arm64"
+    ;;
+  Darwin/x86_64)
+    host="darwin-x64"
+    ;;
+  *)
+    printf 'Unsupported platform: %s/%s (releases are for Linux x86_64, macOS and Windows x64)\n' "$os" "$arch" >&2
+    exit 1
+    ;;
+esac
+
+if ! command -v curl >/dev/null 2>&1; then
+  printf 'curl is required to install hexu\n' >&2
+  exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256_check() { sha256sum -c "$1"; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha256_check() { shasum -a 256 -c "$1"; }
+else
+  printf 'sha256sum or shasum is required to verify the download\n' >&2
+  exit 1
+fi
+
+github_base="${HEXU_GITHUB:-https://github.com}"
+github_base="${github_base%/}"
+releases="$github_base/$REPO/releases"
+if [ "$github_base" = "https://github.com" ]; then
+  api_base="https://api.github.com"
+else
+  api_base="$github_base"
+fi
+
+tmp_dir="$(mktemp -d)"
+new_hexu="$BIN_DIR/.hexu.$$"
+new_app=""
+old_app=""
+app_target=""
+disk=""
+cleanup() {
+  if [ -n "$disk" ]; then hdiutil detach -quiet -force "$disk" </dev/null || true; fi
+  if [ -n "$old_app" ] && [ -n "$app_target" ] && [ -d "$old_app" ] && [ ! -e "$app_target" ]; then
+    mv "$old_app" "$app_target" || true
+  fi
+  rm -rf "$tmp_dir" "$new_hexu"
+  if [ -n "$new_app" ]; then rm -rf "$new_app"; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Whether release $1 has file $2. Ends the script if GitHub gives no clear answer.
+has_file() {
+  code="$(curl -sSL -o /dev/null -w '%{http_code}' "$releases/download/$1/$2.sha256")" || exit 1
+  case "$code" in
+    200) return 0 ;;
+    404) return 1 ;;
+  esac
+  printf '%s/download/%s/%s.sha256: HTTP %s\n' "$releases" "$1" "$2" "$code" >&2
+  exit 1
+}
+
+# Prints the newest non-draft, non-prerelease tag containing asset $1 from GitHub's releases API,
+# or nothing when the API is unavailable or no matching release exists.
+api_release_with() {
+  if [ ! -f "$tmp_dir/releases.api.done" ]; then
+    curl -fsSL \
+      -H 'Accept: application/vnd.github+json' \
+      -H 'User-Agent: hexu-install' \
+      "$api_base/repos/$REPO/releases?per_page=100" \
+      -o "$tmp_dir/releases.json" 2>/dev/null || rm -f "$tmp_dir/releases.json"
+    : >"$tmp_dir/releases.api.done"
+  fi
+  if [ ! -s "$tmp_dir/releases.json" ]; then
+    return 0
+  fi
+  awk -v target="$1" '
+    function matches_track(tag) {
+      if (target ~ /^hexu-/ && target !~ /^hexu-ui-/) return tag ~ /^hexu-v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$/
+      return tag ~ /^(hexu-ui-v|v)[0-9]/
+    }
+    function cmp_tag(a, b,   ta, tb, na, nb, ia, ib, i, lim, va, vb, an, bn) {
+      ta = (index(a, "hexu-ui-v") == 1) ? 1 : 0
+      tb = (index(b, "hexu-ui-v") == 1) ? 1 : 0
+      if (ta != tb) return ta - tb
+      na = split(a, ia, /[^0-9]+/)
+      nb = split(b, ib, /[^0-9]+/)
+      va = 0
+      for (i = 1; i <= na; i++) if (ia[i] != "") { va++; an[va] = ia[i] + 0 }
+      vb = 0
+      for (i = 1; i <= nb; i++) if (ib[i] != "") { vb++; bn[vb] = ib[i] + 0 }
+      lim = (va < vb) ? va : vb
+      for (i = 1; i <= lim; i++) if (an[i] != bn[i]) return an[i] - bn[i]
+      return va - vb
+    }
+    BEGIN {
+      in_str = 0; esc = 0; str = ""
+      in_bare = 0; bare = ""
+      depth = 0; arr_depth = 0; expect_val = 0
+      key1 = ""; key2 = ""
+      in_assets = 0; assets_arr_depth = 0
+      tag = ""; draft = 0; prerelease = 0; has_asset = 0
+      best = ""
+    }
+    {
+      line = $0 "\n"
+      n = length(line)
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1)
+        if (in_str) {
+          if (esc) { str = str c; esc = 0; continue }
+          if (c == "\\") { esc = 1; continue }
+          if (c == "\"") {
+            if (expect_val) {
+              if (depth == 1 && key1 == "tag_name") tag = str
+              else if (in_assets && depth == 2 && key2 == "name" && str == target) has_asset = 1
+              expect_val = 0
+            } else {
+              if (depth == 1) key1 = str
+              else if (depth == 2) key2 = str
+            }
+            in_str = 0; str = ""
+          } else {
+            str = str c
+          }
+          continue
+        }
+        if (in_bare) {
+          if (c ~ /[A-Za-z0-9._+-]/) { bare = bare c; continue }
+          if (expect_val && depth == 1) {
+            if (key1 == "draft" && bare == "true") draft = 1
+            else if (key1 == "prerelease" && bare == "true") prerelease = 1
+          }
+          expect_val = 0; in_bare = 0; bare = ""
+        }
+        if (c == "\"") { in_str = 1; str = ""; esc = 0 }
+        else if (c == ":") { expect_val = 1 }
+        else if (c == "{") {
+          depth++
+          if (depth == 1) { tag = ""; draft = 0; prerelease = 0; has_asset = 0; key1 = "" }
+          else if (depth == 2) { key2 = "" }
+          expect_val = 0
+        } else if (c == "}") {
+          if (depth == 1) {
+            if (!draft && !prerelease && has_asset && matches_track(tag) && tag ~ /^[A-Za-z0-9._-]+$/) {
+              if (best == "" || cmp_tag(tag, best) > 0) best = tag
+            }
+          }
+          depth--
+          expect_val = 0
+        } else if (c == "[") {
+          arr_depth++
+          if (depth == 1 && expect_val && key1 == "assets") {
+            in_assets = 1; assets_arr_depth = arr_depth
+          }
+          expect_val = 0
+        } else if (c == "]") {
+          if (in_assets && arr_depth == assets_arr_depth) in_assets = 0
+          arr_depth--
+          expect_val = 0
+        } else if (c == ",") { expect_val = 0 }
+        else if (c ~ /[A-Za-z0-9._+-]/) { in_bare = 1; bare = c }
+      }
+    }
+    END { if (best != "") print best }
+  ' "$tmp_dir/releases.json"
+}
+
+# Succeeds if release tag $1 is strictly newer than $2 (hexu-ui-v* sorts ahead of v*-hexu-*).
+tag_is_newer() {
+  awk -v a="$1" -v b="$2" '
+    BEGIN {
+      ta = (index(a, "hexu-ui-v") == 1) ? 1 : 0
+      tb = (index(b, "hexu-ui-v") == 1) ? 1 : 0
+      if (ta != tb) exit (ta > tb ? 0 : 1)
+      na = split(a, ia, /[^0-9]+/)
+      nb = split(b, ib, /[^0-9]+/)
+      va = 0; for (i = 1; i <= na; i++) if (ia[i] != "") { va++; an[va] = ia[i] + 0 }
+      vb = 0; for (i = 1; i <= nb; i++) if (ib[i] != "") { vb++; bn[vb] = ib[i] + 0 }
+      lim = (va < vb) ? va : vb
+      for (i = 1; i <= lim; i++) if (an[i] != bn[i]) exit (an[i] > bn[i] ? 0 : 1)
+      exit (va > vb ? 0 : 1)
+    }
+  '
+}
+
+# Prefer dedicated releases and fall back to bundled assets.
+component_release_with() {
+  api_tag="$(api_release_with "$1")"
+  if [ -n "$api_tag" ] && has_file "$api_tag" "$1"; then
+    printf '%s\n' "$api_tag"
+    return
+  fi
+  release_with "$1"
+}
+
+# Prints the latest release that has file $1, or nothing. The macOS files are added to a release
+# later than the others, or never, so an older release can be the latest one with them.
+release_with() {
+  if has_file "$latest" "$1"; then
+    printf '%s\n' "$latest"
+    return
+  fi
+  if [ "$os" != Darwin ]; then return; fi
+  curl -fsSL "$releases.atom" -o "$tmp_dir/releases.atom" || exit 1
+  seen=""
+  for tag in $(sed -n 's|.*href="[^"]*/releases/tag/\([A-Za-z0-9._-]*\)".*|\1|p' "$tmp_dir/releases.atom"); do
+    if [ "$tag" = "$latest" ]; then seen=1; continue; fi
+    case "$tag" in v*) ;; *) continue ;; esac
+    if [ -n "$seen" ] && has_file "$tag" "$1"; then
+      printf '%s\n' "$tag"
+      return
+    fi
+  done
+}
+
+# Downloads file $2 of release $1 into $tmp_dir and checks its sum.
+fetch() {
+  printf 'Downloading %s from %s...\n' "$2" "$1"
+  curl -fsSL "$releases/download/$1/$2" -o "$tmp_dir/$2" &&
+    curl -fsSL "$releases/download/$1/$2.sha256" -o "$tmp_dir/$2.sha256" &&
+    (cd "$tmp_dir" && sha256_check "$2.sha256")
+}
+
+# Installs hexu.app into /Applications (or ~/Applications if not writable).
+install_app() {
+  image=hexu-ui-macos.dmg
+  app_tag="$(component_release_with "$image")" || return 1
+  if [ -z "$app_tag" ]; then
+    printf 'No release has hexu-ui for macOS yet. Run this script again later.\n' >&2
+    return 1
+  fi
+  fetch "$app_tag" "$image" || return 1
+
+  system_apps="${HEXU_SYSTEM_APPLICATIONS:-/Applications}"
+  if [ -d "$HOME/Applications/hexu.app" ]; then
+    folder="$HOME/Applications"
+  elif [ -d "$system_apps/hexu.app" ]; then
+    folder="$system_apps"
+  elif [ -d "$system_apps" ] && [ -w "$system_apps" ]; then
+    folder="$system_apps"
+  else
+    folder="$HOME/Applications"
+  fi
+  app="$folder/hexu.app"
+  app_target="$app"
+  mkdir -p "$folder" "$tmp_dir/disk" || return 1
+  if [ ! -e "$app" ]; then
+    for leftover in "$folder"/.hexu.app.old.*; do
+      if [ -d "$leftover" ]; then
+        mv "$leftover" "$app" || true
+        break
+      fi
+    done
+  fi
+  new_app="$folder/.hexu.app.$$"
+  disk="$tmp_dir/disk"
+  if ! hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$disk" "$tmp_dir/$image" </dev/null; then
+    disk=""
+    return 1
+  fi
+  if [ ! -d "$disk/hexu.app" ]; then
+    printf 'Disk image %s does not contain hexu.app\n' "$image" >&2
+    return 1
+  fi
+  ditto "$disk/hexu.app" "$new_app" || return 1
+  hdiutil detach -quiet -force "$disk" </dev/null || true
+  disk=""
+  if ! "$new_app/Contents/MacOS/hexu-ui" --version </dev/null >/dev/null; then
+    printf 'hexu does not start on this Mac. It needs macOS 13 or newer.\n' >&2
+    return 1
+  fi
+  old_app=""
+  if [ -d "$app" ]; then
+    old_app="$folder/.hexu.app.old.$$"
+    mv "$app" "$old_app" || return 1
+  fi
+  if ! mv "$new_app" "$app"; then
+    if [ -n "$old_app" ] && [ -d "$old_app" ]; then mv "$old_app" "$app" || true; fi
+    return 1
+  fi
+  new_app=""
+  if [ -n "$old_app" ]; then
+    rm -rf "$old_app" || true
+    old_app=""
+  fi
+  app_target=""
+
+  # Tells hexu which release the app is from.
+  record="$PREFIX/opt/hexu/hexu-ui-macos.json"
+  record_tmp="$record.$$.tmp"
+  path="$(printf '%s' "$app" | sed 's/[\\"]/\\&/g')"
+  read -r sum _ <"$tmp_dir/$image.sha256"
+  mkdir -p "${record%/*}" &&
+    printf '{"tag":"%s","sha256":"%s","path":"%s"}\n' "$app_tag" "$sum" "$path" >"$record_tmp" &&
+    mv "$record_tmp" "$record" || { rm -f "$record_tmp"; return 1; }
+  printf 'Installed hexu %s in %s\n' "$app_tag" "$app"
+}
+
+latest="$(curl -fsS -o /dev/null -w '%{redirect_url}' "$releases/latest")"
+latest="${latest##*/releases/tag/}"
+case "$latest" in
+  '' | */*)
+    printf 'No release found at %s/latest\n' "$releases" >&2
+    exit 1
+    ;;
+esac
+
+asset="hexu-$host"
+hexu_tag="$(component_release_with "$asset")"
+if [ -z "$hexu_tag" ]; then
+  printf 'No release has %s yet\n' "$asset" >&2
+  exit 1
+fi
+fetch "$hexu_tag" "$asset"
+
+mkdir -p "$BIN_DIR"
+install -m 755 "$tmp_dir/$asset" "$new_hexu"
+mv -f "$new_hexu" "$BIN_DIR/hexu"
+
+app_missing=""
+if [ "$os" = Darwin ] && ! install_app; then app_missing=1; fi
+
+# Ensures a fresh Linux x64 install gets the latest decoupled hexu-ui-v* release even when the
+# installed `hexu` in /releases/latest predates decoupled UI release discovery.
+install_newer_linux_ui() {
+  ui_asset="hexu-ui-linux-x64"
+  ui_tag="$(api_release_with "$ui_asset")"
+  if [ -z "$ui_tag" ]; then
+    return 0
+  fi
+  current_dir="$PREFIX/opt/hexu/current"
+  if [ ! -d "$current_dir" ]; then
+    return 0
+  fi
+  installed_ui_tag=""
+  if [ -f "$current_dir/.hexu-ui-tag" ]; then
+    installed_ui_tag="$(tr -d '\r\n' < "$current_dir/.hexu-ui-tag")"
+  fi
+  if [ "$installed_ui_tag" = "$ui_tag" ]; then
+    return 0
+  fi
+  if [ -n "$installed_ui_tag" ] && ! tag_is_newer "$ui_tag" "$installed_ui_tag"; then
+    return 0
+  fi
+  if ! has_file "$ui_tag" "$ui_asset"; then
+    return 0
+  fi
+  fetch "$ui_tag" "$ui_asset" || return 0
+  chmod 755 "$tmp_dir/$ui_asset"
+  if ! "$tmp_dir/$ui_asset" --version </dev/null >/dev/null 2>&1; then
+    return 0
+  fi
+  staged_ui="$current_dir/.hexu-ui.$$.new"
+  cp "$tmp_dir/$ui_asset" "$staged_ui" && chmod 755 "$staged_ui" && mv -f "$staged_ui" "$current_dir/hexu-ui" || {
+    rm -f "$staged_ui"
+    return 0
+  }
+  printf '%s\n' "$ui_tag" > "$current_dir/.hexu-ui-tag"
+  if [ ! -e "$BIN_DIR/hexu-ui" ] || [ -L "$BIN_DIR/hexu-ui" ]; then
+    ln -sf "$current_dir/hexu-ui" "$BIN_DIR/hexu-ui"
+  fi
+  "$current_dir/hexu-ui" desktop-files "$current_dir" "$current_dir/hexu-ui" "$PREFIX/share" </dev/null >/dev/null 2>&1 || true
+  printf 'Installed hexu-ui %s\n' "$ui_tag"
+}
+
+# On macOS a daemon build can arrive later than the CLI.
+daemon_tag="$latest"
+if [ "$os" = Darwin ]; then
+  daemon_tag="$(release_with "hexud-$host")"
+fi
+if [ -n "$daemon_tag" ] && [ "$daemon_tag" != "$latest" ]; then
+  fetch "$daemon_tag" "hexud-$host"
+  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/hexud-$host" </dev/null
+else
+  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install </dev/null
+fi
+
+if [ "$host" = "linux-x64" ]; then
+  install_newer_linux_ui
+fi
+
+case ":${PATH:-}:" in
+  *":$BIN_DIR:"*) ;;
+  *)
+    printf '\nAdd %s to your PATH:\n  export PATH="%s:$PATH"\n' "$BIN_DIR" "$BIN_DIR"
+    ;;
+esac
+
+if [ -n "$app_missing" ]; then
+  printf '\nThe hexu command and the daemon are installed, but hexu.app is not\n' >&2
+  exit 1
+fi

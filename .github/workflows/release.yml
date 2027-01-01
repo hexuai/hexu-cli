@@ -1,0 +1,229 @@
+name: hexu-cli release
+
+on:
+  push:
+    tags:
+      - 'hexu-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hexu-cli-release-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  hexu:
+    name: Build and verify ${{ matrix.label }}
+    runs-on: ${{ vars.HEXU_SORTIE_RUNNER == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","sortie"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux-x64
+            label: Linux x64
+          - host: windows-x64
+            label: Windows x64
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          repository: maci0/hexu-paseo
+          path: ../hexu-paseo
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.host == 'linux-x64'
+        with:
+          node-version: '24.22.3'
+      - &check_hexu_tag
+        name: Check release version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^"hexu-v$version"(-[1-9][0-9]*)?$ ]]
+      - uses: ./.github/actions/cross-rust
+        if: matrix.host == 'windows-x64'
+        with:
+          target: x86_64-pc-windows-msvc
+      - name: Prepare Rust for hexu
+        if: matrix.host != 'windows-x64'
+        shell: bash
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          if ! command -v musl-gcc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y musl-tools
+          fi
+          rustup target add x86_64-unknown-linux-musl
+          echo HEXU_RUST_TARGET=x86_64-unknown-linux-musl >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.environment != 'self-hosted'
+        with:
+          path: target
+          key: hexu-cli-cargo-${{ matrix.host }}-1.101.0-${{ hashFiles('Cargo.lock') }}
+          restore-keys: hexu-cli-cargo-${{ matrix.host }}-1.101.0-
+      - name: Use persistent Cargo target cache (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          dir="$HOME/.cache/hexu-ci/target/hexu-cli-release-${{ matrix.host }}"
+          mkdir -p "$dir"
+          printf 'CARGO_TARGET_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/cargo-cache
+        with:
+          crate: hexu-cli
+          lock-hash: ${{ hashFiles('Cargo.lock') }}
+      - name: Build and verify portable hexu
+        shell: bash
+        env:
+          HOST_NAME: ${{ matrix.host }}
+          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+          HEXU_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          target_dir="${CARGO_TARGET_DIR:-target}"
+          installer_target_dir="${CARGO_TARGET_DIR:-installer/target}"
+          if [[ "$HOST_NAME" == windows-x64 ]]; then
+            target=x86_64-pc-windows-msvc
+            cargo xwin build --release --locked --target "$target" --bin hexu
+            cargo xwin build --manifest-path installer/Cargo.toml --release --locked --target "$target"
+            mkdir -p dist
+            cp "$target_dir/$target/release/hexu.exe" dist/hexu-windows-x64.exe
+            cp "$installer_target_dir/$target/release/hexu-installer.exe" dist/hexu-installer-windows-x64.exe
+            bash scripts/ci-verify-cross.sh "$target" dist/hexu-windows-x64.exe
+            bash scripts/ci-verify-cross.sh "$target" dist/hexu-installer-windows-x64.exe gui
+            (cd dist && sha256sum hexu-windows-x64.exe > hexu-windows-x64.exe.sha256 && sha256sum hexu-installer-windows-x64.exe > hexu-installer-windows-x64.exe.sha256 && sha256sum -c ./*.sha256)
+            exit 0
+          fi
+          cargo test --locked
+          cargo test --manifest-path installer/Cargo.toml --locked
+          cargo build --release --locked --target "$HEXU_RUST_TARGET" --bin hexu
+          file="hexu-$HOST_NAME"
+          mkdir -p builds dist
+          cp "$target_dir/$HEXU_RUST_TARGET/release/hexu" "builds/$file"
+          python3 scripts/hexu-check.py "builds/$file"
+          node --test scripts/install.test.ts
+          expected=$(tr -d '\r\n' < VERSION)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then expected="$GITHUB_REF_NAME"; fi
+          test "$("builds/$file" --version | tr -d '\r')" = "$expected"
+          cp "builds/$file" dist/
+          (cd dist && sha256sum "$file" > "$file.sha256" && sha256sum -c "$file.sha256")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hexu-release-required-${{ matrix.host }}
+          path: dist/hexu-*
+          if-no-files-found: error
+
+  hexu-macos:
+    name: Cross-build hexu for macOS (${{ matrix.label }})
+    runs-on: ${{ vars.HEXU_SORTIE_RUNNER == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","sortie"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: arm64
+            target: aarch64-apple-darwin
+          - label: x64
+            target: x86_64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_TARGET_DIR: ${{ github.workspace }}/builds/sdk-free
+      HEXU_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          repository: maci0/hexu-paseo
+          path: ../hexu-paseo
+          persist-credentials: false
+      - *check_hexu_tag
+      - uses: ./.github/actions/macos-cross
+        with:
+          target: ${{ env.TARGET }}
+      - uses: ./.github/actions/cargo-cache
+        with:
+          crate: hexu-cli
+          lock-hash: ${{ hashFiles('Cargo.lock') }}
+      - name: Use persistent Cargo target cache (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          dir="$HOME/.cache/hexu-ci/target/hexu-cli-macos-${{ matrix.label }}"
+          mkdir -p "$dir"
+          printf 'CARGO_TARGET_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
+      - name: Build the macOS release binary
+        shell: bash
+        env:
+          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+          ASSET: hexu-darwin-${{ matrix.label }}
+        run: |
+          bash scripts/macos-cross-build.sh hexu "$TARGET"
+          mkdir -p dist
+          cp "$CARGO_TARGET_DIR/$TARGET/release/hexu" "dist/$ASSET"
+          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256" && sha256sum -c "$ASSET.sha256")
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hexu-release-optional-darwin-${{ matrix.label }}
+          path: dist/hexu-darwin-*
+          if-no-files-found: error
+
+  publish:
+    name: Publish hexu-cli GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [hexu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: hexu-release-required-*
+          merge-multiple: true
+          path: release
+      - name: Publish verified hexu-cli assets
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LC_ALL=C sort -k2 -- *.sha256 > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --generate-notes -- *
+
+  publish-macos:
+    name: Add the macOS files to the hexu-cli release
+    if: ${{ always() && needs.publish.result == 'success' }}
+    needs: [publish, hexu-macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: hexu-release-*
+          merge-multiple: true
+          path: release
+      - name: Add verified macOS assets
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! compgen -G 'hexu-darwin-*.sha256' > /dev/null; then
+            echo '::warning::No macOS assets available.'
+            exit 0
+          fi
+          LC_ALL=C sort -k2 -- *.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber -- hexu-darwin-* SHA256SUMS

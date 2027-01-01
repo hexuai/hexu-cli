@@ -1,0 +1,637 @@
+use super::*;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+mod windows;
+pub fn pid(reply: &Json) -> Option<u32> {
+    reply["pid"]
+        .as_u64()
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|&v| v > 0)
+}
+pub fn basic(reply: &Json) -> Json {
+    let id = pid(reply);
+    #[cfg(target_os = "linux")]
+    let limits = id.map(linux::limits);
+    #[cfg(not(target_os = "linux"))]
+    let limits = Json::Null;
+    json!({
+        "running": id.is_some(),
+        "pid": id,
+        "listen": id.and_then(|_|reply["listen"].as_str()),
+        "limits": limits,
+    })
+}
+fn gib(n: u64) -> String {
+    if n == 0 {
+        "0".into()
+    } else if n >= 1 << 30 {
+        format!("{:.1}G", n as f64 / 1073741824.)
+    } else {
+        format!("{}M", (n as f64 / 1048576.).round())
+    }
+}
+pub fn limits_text(l: &Json) -> String {
+    let n = |s: &str| l[s].as_u64();
+    let mut parts = vec![];
+    let mut lines = vec![];
+    if let Some(max) = n("memory_bytes") {
+        parts.push(format!(
+            "memory {} of {}",
+            gib(n("memory_used_bytes").unwrap_or(0)),
+            gib(max)
+        ))
+    } else if let Some(used) = n("memory_used_bytes") {
+        parts.push(format!("memory {} (unlimited)", gib(used)))
+    }
+    if let Some(v) = n("swap_bytes") {
+        parts.push(format!("swap {}", gib(v)))
+    }
+    if let Some(v) = l["cpu_cores"].as_f64() {
+        parts.push(format!("{v} cores"))
+    }
+    if let Some(v) = n("tasks") {
+        parts.push(format!("{v} tasks"))
+    }
+    if let Some(v) = n("workspaces_active").filter(|n| *n > 0) {
+        parts.push(format!(
+            "{v} workspace{}{}",
+            if v == 1 { "" } else { "s" },
+            n("workspaces_memory_bytes").map_or(String::new(), |m| format!(" ({})", gib(m)))
+        ))
+    }
+    if let Some(v) = n("process_memory_bytes") {
+        lines.push(format!("memory {} for each process", gib(v)))
+    }
+    if !parts.is_empty() {
+        lines.push(format!(
+            "{} ({})",
+            parts.join(", "),
+            l["group"].as_str().unwrap_or("null")
+        ))
+    }
+    if lines.is_empty() {
+        "none".into()
+    } else {
+        lines.join("; ")
+    }
+}
+pub fn text(d: &Json) -> String {
+    let Some(id) = pid(d) else {
+        return "daemon: not running".into();
+    };
+    let mut msg = format!(
+        "daemon: PID {id}, {}",
+        d["listen"]
+            .as_str()
+            .map_or("not ready".into(), |s| format!("listening on {s}"))
+    );
+    if d["limits"].is_object() {
+        msg += &format!("\nlimits: {}", limits_text(&d["limits"]))
+    }
+    msg
+}
+fn sandbox(p: &Paths) -> Result<Vec<String>> {
+    let saved = settings::saved()?;
+    let cfg = settings::daemon(&p.home);
+    if let Some(e) = cfg.issue {
+        return Err(settings::daemon_config_error(e));
+    }
+    let mode = cfg.data["daemon"]["workspaceSandbox"].s("mode");
+    let wanted = settings::value(&saved, "sandbox");
+    let need = match mode {
+        "cgroup" | "systemd" if !cfg!(target_os = "linux") => Some("Linux"),
+        "job" if !cfg!(windows) => Some("Windows"),
+        "process-group" if cfg!(windows) => Some("Linux or macOS"),
+        _ => None,
+    };
+    if let Some(os) = need {
+        return Err(error(
+            "unsupported",
+            format!("workspace-sandbox={mode} needs {os}"),
+        )
+        .hint("run: hexu config set workspace-sandbox auto"));
+    }
+    if mode == "cgroup" && wanted == "none" && var("PASEO_WORKSPACE_CGROUP_ROOT").is_none() {
+        return Err(error(
+            "unsupported",
+            "sandbox=none does not delegate a workspace cgroup",
+        )
+        .hint("set sandbox to auto, systemd, or cgroup"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::sandbox(p, &saved, mode == "cgroup")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        for (k, v) in saved.as_object().unwrap() {
+            if k.ends_with("-mount") && v != "none" {
+                return Err(error("unsupported", format!("{k} needs Linux")));
+            }
+        }
+        if !matches!(wanted, "auto" | "none") {
+            return Err(
+                error("unsupported", format!("sandbox {wanted} needs Linux"))
+                    .hint("run: hexu config unset sandbox"),
+            );
+        }
+        if wanted != "none" {
+            warn("limits need Linux, so the daemon starts without them")
+        }
+        Ok(vec![])
+    }
+}
+fn cmd(p: &Paths, bin: &Path, prefix: &[String], args: &[&str]) -> Command {
+    let mut cmd = if let Some((exe, rest)) = prefix.split_first() {
+        let mut c = Command::new(exe);
+        c.args(rest).arg(bin);
+        c
+    } else {
+        Command::new(bin)
+    };
+    cmd.arg("daemon")
+        .args(args)
+        .arg("--home")
+        .arg(&p.home)
+        .arg("--json");
+    #[cfg(windows)]
+    if args[0] == "start" {
+        windows::agent_env(&mut cmd)
+    }
+    cmd
+}
+fn invoke(p: &Paths, bin: &Path, prefix: &[String], args: &[&str]) -> Result<Json> {
+    let failed = |message: String| {
+        error("daemon", message).hint("run hexu doctor for the selected daemon home")
+    };
+    let action = args[0];
+    let out = cmd(p, bin, prefix, args)
+        .output()
+        .map_err(|e| failed(format!("cannot run hexud daemon {action}: {e}")))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        let detail = if stdout.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        let structured: Json = serde_json::from_str(detail).unwrap_or_default();
+        let detail = structured["error"]["message"].as_str().unwrap_or(detail);
+        let mut message = format!("hexud daemon {action} failed ({})", out.status);
+        if !detail.is_empty() {
+            message += &format!(": {detail}");
+        }
+        return Err(failed(message));
+    }
+    let response: Json = serde_json::from_str(stdout.trim())
+        .map_err(|_| failed(format!("hexud daemon {action} did not answer with JSON")))?;
+    if !response.is_object() {
+        return Err(failed(format!(
+            "hexud daemon {action} did not return a JSON object"
+        )));
+    }
+    let _ = io::stderr().write_all(&out.stderr);
+    Ok(response)
+}
+pub fn observe(p: &Paths) -> Result<Json> {
+    invoke(p, &p.required()?, &[], &["status"])
+}
+pub fn ancestor(id: u32) -> bool {
+    let mut parent = process::id();
+    while parent > 1 {
+        if parent == id {
+            return true;
+        }
+        let next = read(format!("/proc/{parent}/status"))
+            .and_then(|s| {
+                s.lines()
+                    .find_map(|l| l.strip_prefix("PPid:")?.trim().parse::<u32>().ok())
+            })
+            .unwrap_or(0);
+        if next == parent {
+            break;
+        }
+        parent = next;
+    }
+    false
+}
+pub fn release_of(p: &Paths, exe: &Path) -> Option<String> {
+    // Windows process paths may omit the verbatim prefix returned by canonicalize.
+    #[cfg(windows)]
+    let executable = exe.canonicalize().ok()?;
+    #[cfg(windows)]
+    let exe = executable.as_path();
+    let rest = exe.strip_prefix(p.opt.canonicalize().ok()?).ok()?;
+    let mut it = rest.iter();
+    let dir = it.next()?.to_str()?;
+    it.next()?;
+    Some(dir.into())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn release_of_accepts_a_normal_windows_process_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let paths = Paths {
+        prefix: root.into(),
+        opt: root.join("opt").join("hexu"),
+        bin: root.join("bin"),
+        home: root.join("Paseo Home"),
+    };
+    let release = paths.opt.join("release with spaces");
+    fs::create_dir_all(&release).unwrap();
+    let daemon = release.join("paseo-daemon.exe");
+    let outside = root.join("other-daemon.exe");
+    fs::write(&daemon, []).unwrap();
+    fs::write(&outside, []).unwrap();
+    assert_eq!(
+        release_of(&paths, &daemon).as_deref(),
+        Some("release with spaces")
+    );
+    assert_eq!(release_of(&paths, &outside), None);
+}
+fn stop_keep(c: &Cli, p: &Paths, bin: &Path) -> Result {
+    if !cfg!(windows) {
+        c.note("saving daemon state and leaving active agents and terminals running");
+        let o = cmd(
+            p,
+            bin,
+            &[],
+            &[
+                "stop",
+                "--keep-terminals",
+                "--keep-agents",
+                "--timeout",
+                "120",
+            ],
+        )
+        .output()?;
+        if o.status.success() {
+            return Ok(());
+        }
+        let detail = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&o.stderr),
+            String::from_utf8_lossy(&o.stdout)
+        );
+        if ![
+            "AGENTS_KEEP_UNSUPPORTED",
+            "unknown option '--keep-agents'",
+            "unknown option --keep-agents",
+        ]
+        .iter()
+        .any(|s| detail.contains(s))
+        {
+            return Err(error(
+                "daemon",
+                format!("hexud daemon stop failed: {}", detail.trim()),
+            )
+            .hint("run hexu doctor for the selected daemon home"));
+        }
+        warn(
+            "running daemon predates agent survival across supervisor restart; keeping terminals only",
+        )
+    } else {
+        c.note("saving daemon state and leaving terminals running")
+    }
+    invoke(
+        p,
+        bin,
+        &[],
+        &["stop", "--keep-terminals", "--timeout", "120"],
+    )?;
+    Ok(())
+}
+/// How long a release that has not run here before may take to answer.
+fn window() -> Duration {
+    Duration::from_secs(
+        var("HEXU_START_WINDOW")
+            .and_then(|s| s.parse().ok())
+            .filter(|n| (1..=3600).contains(n))
+            .unwrap_or(120),
+    )
+}
+/// Waits until the daemon answers, and then sees that it still does a moment later.
+fn confirm(p: &Paths, bin: &Path) -> Result<Json> {
+    const SETTLE: Duration = Duration::from_secs(2);
+    let end = Instant::now() + window();
+    let mut since: Option<(u32, Instant)> = None;
+    let mut absent = 0;
+    loop {
+        let mut issue = "no status".to_owned();
+        match invoke(p, bin, &[], &["status"]) {
+            Err(e) => issue = e.message,
+            Ok(j) => {
+                if let Some(id) = pid(&j).filter(|id| files::alive(*id)) {
+                    absent = 0;
+                    let (state, _, detail) = status::health(&j, Duration::from_secs(5));
+                    if state != "healthy" {
+                        issue = detail.unwrap_or(state.into())
+                    } else if let Some((first, at)) = since {
+                        if first != id {
+                            return Err(error("daemon", "it restarted right after its start"));
+                        }
+                        if at.elapsed() >= SETTLE {
+                            return Ok(j);
+                        }
+                    } else {
+                        since = Some((id, Instant::now()))
+                    }
+                } else {
+                    absent += 1;
+                    if absent > 1 {
+                        return Err(error("daemon", "it ended right after its start"));
+                    }
+                }
+            }
+        }
+        if Instant::now() >= end {
+            return Err(error(
+                "daemon",
+                format!("it did not answer in time ({issue})"),
+            ));
+        }
+        thread::sleep(Duration::from_millis(250))
+    }
+}
+/// Ends a daemon that does not answer. `bin` is of a release that works.
+fn end_failed(p: &Paths, bin: &Path) {
+    for args in [
+        &[
+            "stop",
+            "--keep-terminals",
+            "--keep-agents",
+            "--timeout",
+            "15",
+        ][..],
+        &["stop", "--keep-terminals", "--timeout", "15"],
+        // A daemon that does not answer keeps nothing.
+        &["stop", "--force", "--timeout", "15"],
+    ] {
+        if invoke(p, bin, &[], &["status"]).is_ok_and(|j| pid(&j).is_none()) {
+            return;
+        }
+        let _ = invoke(p, bin, &[], args);
+    }
+}
+/// Goes back to `release` after the active one failed with `cause`, and has `start` run its daemon. The active release stays if neither runs, as it is then not to blame.
+fn roll_back(
+    c: &Cli,
+    p: &Paths,
+    release: &str,
+    cause: &Error,
+    start: impl Fn(&Path) -> Result<Json>,
+) -> Error {
+    let failed = p.current().unwrap_or_default();
+    let label = |dir: &str| {
+        files::tag(p.opt.join(dir).join(".hexu-tag"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| dir.to_owned())
+    };
+    let (new, old) = (label(&failed), label(release));
+    let cause = cause.message.lines().next().unwrap_or_default().to_owned();
+    warn(format!("{new} did not start: {cause}. Going back to {old}"));
+    let again = |e: Error| {
+        error(
+            "daemon",
+            format!(
+                "{new} did not start ({cause}), and going back to {old} failed too ({})",
+                e.message
+            ),
+        )
+        .hint("see hexu logs, then start it with: hexu start")
+    };
+    let started = p
+        .go_back(release)
+        .and_then(|_| p.required())
+        .and_then(|bin| start(&bin).and_then(|_| confirm(p, &bin)));
+    match started {
+        Ok(j) => {
+            let noted = p
+                .mark_verified()
+                .and_then(|_| versions::skip(p, versions::DAEMON, &new, Some(&old), &cause));
+            if let Err(e) = noted.and_then(|_| plugins::auto(c, p, &old).map(|_| ())) {
+                warn(e.message)
+            }
+            error(
+                "daemon",
+                format!(
+                    "{new} did not start ({cause}). Rolled back to {old}, which runs as PID {}",
+                    j["pid"]
+                ),
+            )
+            .hint("updates leave it out; to try it again: hexu update --only hexud")
+        }
+        Err(e) => {
+            if let Err(e) = p.activate(&failed) {
+                warn(e.message)
+            }
+            again(e)
+        }
+    }
+}
+pub fn change(c: &Cli, p: &Paths, target: &Json, action: &str) -> Result<(Json, bool)> {
+    let bin = p.required()?;
+    let id = pid(target);
+    match action {
+        "start" if id.is_some() => Ok((basic(target), false)),
+        "stop" => {
+            if id.is_some() {
+                c.note("stopping the daemon");
+                invoke(p, &bin, &[], &["stop"])?;
+                #[cfg(target_os = "linux")]
+                linux::cleanup()
+            }
+            Ok((basic(&Json::Null), id.is_some()))
+        }
+        "reload" => {
+            if id.is_none() {
+                return Err(
+                    error("not_found", "daemon is not running").hint("start it with: hexu start")
+                );
+            }
+            c.note("hot-reloading daemon worker without interrupting active agents or terminals");
+            let worker = target["workerPid"].as_u64().map(|n| n as u32);
+            let before = worker.or(id).and_then(status::executable);
+            let fallback = p.fallback(before.as_deref());
+            let reload = |bin: &Path| invoke(p, bin, &[], &["restart", "--timeout", "120"]);
+            let checked = reload(&bin).and_then(|result| {
+                let after = if fallback.is_some() {
+                    confirm(p, &bin)?
+                } else {
+                    observe(p)?
+                };
+                if pid(&after).is_none() || after.s("listen").is_empty() {
+                    return Err(error(
+                        "daemon",
+                        "reloaded daemon worker readiness was not confirmed",
+                    )
+                    .hint("check: hexu status"));
+                }
+                Ok((result, after))
+            });
+            let (result, after) = match (checked, fallback) {
+                (Err(e), Some(release)) => {
+                    let prefix = sandbox(p)?;
+                    return Err(roll_back(c, p, &release, &e, |bin| {
+                        // The supervisor starts the worker of the active release.
+                        reload(bin).or_else(|e| {
+                            if id.is_some_and(ancestor) {
+                                return Err(e);
+                            }
+                            end_failed(p, bin);
+                            invoke(p, bin, &prefix, &["start"])
+                        })
+                    }));
+                }
+                (checked, _) => checked?,
+            };
+            let mut d = basic(&after);
+            d["previous_worker_pid"] = result
+                .get("previousWorkerPid")
+                .unwrap_or(&target["workerPid"])
+                .clone();
+            d["worker_pid"] = result
+                .get("workerPid")
+                .unwrap_or(&after["workerPid"])
+                .clone();
+            Ok((d, true))
+        }
+        _ => {
+            if id.is_some_and(ancestor) {
+                return Err(error(
+                    "conflict",
+                    "restarting the daemon would stop this command too",
+                )
+                .hint("run it outside the agent"));
+            }
+            let previous = id.and_then(status::executable);
+            let prefix = sandbox(p)?;
+            let fallback = p.fallback(previous.as_deref());
+            if id.is_some() {
+                stop_keep(c, p, &bin)?
+            }
+            let launch = |exe: &Path| -> Result<Json> {
+                c.note("starting the daemon");
+                let limit = window().as_secs().to_string();
+                let args: &[&str] =
+                    if fallback.is_some() && exe == bin.as_path() && !p.is_verified() {
+                        &["start", "--timeout", &limit]
+                    } else {
+                        &["start"]
+                    };
+                let j = invoke(p, exe, &prefix, args)?;
+                if action == "restart"
+                    && (pid(&j).is_none() || pid(&j) == id || j.s("listen").is_empty())
+                {
+                    return Err(
+                        error("daemon", "replacement daemon readiness was not confirmed")
+                            .hint("check: hexu status"),
+                    );
+                }
+                if prefix.iter().any(|s| s == "--user")
+                    && var("USER")
+                        .is_some_and(|u| !Path::new("/var/lib/systemd/linger").join(u).exists())
+                {
+                    c.note("it stops when you log out; to keep it running: loginctl enable-linger")
+                }
+                Ok(j)
+            };
+            let started = launch(&bin).and_then(|j| match &fallback {
+                Some(_) => confirm(p, &bin),
+                None => Ok(j),
+            });
+            if let (Err(e), Some(release)) = (&started, &fallback) {
+                return Err(roll_back(c, p, release, e, |bin| {
+                    end_failed(p, bin);
+                    launch(bin)
+                }));
+            }
+            if started.is_ok() {
+                let done = p.mark_verified().and_then(|_| match p.tag() {
+                    Some(tag) if versions::is_skipped(p, versions::DAEMON, &tag) => {
+                        versions::unskip(p, versions::DAEMON)
+                    }
+                    _ => Ok(()),
+                });
+                if let Err(e) = done {
+                    warn(e.message)
+                }
+            }
+            let result = started.map_err(|e| {
+                let Some(old) = previous.filter(|f| f != &bin && f.exists()) else {return e};
+                warn("replacement daemon failed to start; restoring the previous daemon binary");
+                match launch(&old) {
+                    Ok(j) => error("daemon", format!("replacement daemon failed ({}); restored previous daemon PID {}", e.message, j["pid"])).hint("check: hexu status and hexu logs"),
+                    Err(second) => error("daemon", format!("replacement daemon failed ({}) and restoring previous daemon also failed ({})", e.message,second.message)).hint("start manually with: hexu start"),
+                }
+            });
+            #[cfg(target_os = "linux")]
+            if action == "restart" {
+                linux::cleanup()
+            }
+            Ok((basic(&result?), true))
+        }
+    }
+}
+pub fn apply(c: &Cli, p: &Paths, changed: bool) -> Result<bool> {
+    let target = observe(p)?;
+    let Some(id) = pid(&target) else {
+        return Ok(false);
+    };
+    let exe = status::executable(id);
+    let release = exe.as_deref().and_then(|e| release_of(p, e));
+    if target.yes("desktopManaged") || exe.is_some() && release.is_none() {
+        warn("running daemon belongs to another installation; skipping automatic handover");
+        return Ok(false);
+    }
+    let restart = if release.is_some() {
+        release != p.current()
+    } else {
+        changed
+    };
+    change(c, p, &target, if restart { "restart" } else { "reload" })?;
+    Ok(true)
+}
+pub fn run(c: &Cli, p: &Paths) -> Result {
+    let _lock = p.lock()?;
+    p.required()?;
+    let cfg = settings::daemon(&p.home);
+    let target = observe(p)?;
+    let endpoint = target["listen"].as_str().unwrap_or(&cfg.endpoint);
+    c.note(format!("target: {} ({endpoint})", p.home.display()));
+    if c.command != "start"
+        && !c.has("force")
+        && (target.yes("desktopManaged")
+            || pid(&target)
+                .and_then(status::executable)
+                .is_some_and(|e| release_of(p, &e).is_none()))
+    {
+        return Err(error(
+            "conflict",
+            format!(
+                "daemon PID {} for {} belongs to another installation",
+                target["pid"],
+                p.home.display()
+            ),
+        )
+        .hint(format!(
+            "review hexu doctor first; use hexu {} --force to proceed",
+            c.command
+        )));
+    }
+    let (mut d, changed) = change(c, p, &target, &c.command)?;
+    let endpoint = d["listen"].as_str().unwrap_or(endpoint).to_owned();
+    d["home"] = json!(p.home);
+    d["endpoint"] = json!(endpoint);
+    d["changed"] = json!(changed);
+    let msg = format!(
+        "home: {}\nendpoint: {endpoint}\n{}",
+        p.home.display(),
+        text(&d)
+    );
+    c.emit(d, msg)
+}
