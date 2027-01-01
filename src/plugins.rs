@@ -7,14 +7,18 @@ use std::collections::BTreeSet;
 pub fn live_command(c: &Cli, p: &Paths) -> Result<i32> {
     let id = c.arg("id");
     discover::check_id(id)?;
+    if c.get("home").is_some() && c.get("host").is_some() {
+        return Err(usage("choose either --home or --host"));
+    }
     let mut child = Command::new(p.required()?);
     child.env("PASEO_HOME", &p.home);
     child.args(["plugin", c.command.trim_start_matches("plugin "), id]);
     if let Some(host) = c.get("host") {
         child.arg("--host").arg(host);
-    }
-    if c.get("home").is_some() {
+    } else if c.get("home").is_some() {
         child.arg("--home").arg(&p.home);
+    } else if let Some(host) = var("PASEO_HOST") {
+        child.arg("--host").arg(host);
     }
     if c.json {
         child.arg("--json");
@@ -1173,6 +1177,19 @@ mod merge_tests {
             prefix: temp.path().to_path_buf(),
             bin: temp.path().join("bin"),
         };
+
+        #[cfg(unix)]
+        {
+            let config_path = home.join("config.json");
+            let original_config = fs::read(&config_path).unwrap();
+            let unsupported_entry = home.join("plugin-settings/paseo-alias/link");
+            std::os::unix::fs::symlink("aliases.json", &unsupported_entry).unwrap();
+            assert!(sync(&paths, "v0.23.2-hexu-10").is_err());
+            assert_eq!(fs::read(&config_path).unwrap(), original_config);
+            assert!(old_alias.is_dir());
+            assert!(!home.join("plugins/alias").exists());
+            fs::remove_file(unsupported_entry).unwrap();
+        }
 
         let out = sync(&paths, "v0.23.2-hexu-10").unwrap();
         assert_eq!(out["updated"], json!(["alias", "manager"]));

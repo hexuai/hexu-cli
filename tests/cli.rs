@@ -224,20 +224,36 @@ fn plugin_reload_runs_the_installed_backend_with_the_selected_home() {
     let f = Fixture::new();
     let server = f.path("prefix/opt/hexu/current/hexu-server");
     fs::create_dir_all(server.parent().unwrap()).unwrap();
-    fs::write(&server, "#!/bin/sh\nprintf '%s\\n' \"$PASEO_HOME\" \"$@\"\nexit 7\n").unwrap();
+    fs::write(
+        &server,
+        "#!/bin/sh\nprintf '%s\\n' \"$PASEO_HOME\" \"$@\"\nexit 7\n",
+    )
+    .unwrap();
     fs::set_permissions(&server, fs::Permissions::from_mode(0o755)).unwrap();
 
     let selected_home = f.path("plugin home");
     let output = f.run(&[
-        "plugin", "reload", "alias", "--home", selected_home.to_str().unwrap(),
-        "--host", "localhost:6768", "--json",
+        "plugin",
+        "reload",
+        "alias",
+        "--home",
+        selected_home.to_str().unwrap(),
+        "--json",
     ]);
     assert_eq!(output.status.code(), Some(7));
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap().lines().collect::<Vec<_>>(),
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
         [
-            selected_home.to_str().unwrap(), "plugin", "reload", "alias",
-            "--host", "localhost:6768", "--home", selected_home.to_str().unwrap(), "--json",
+            selected_home.to_str().unwrap(),
+            "plugin",
+            "reload",
+            "alias",
+            "--home",
+            selected_home.to_str().unwrap(),
+            "--json",
         ]
     );
 }
