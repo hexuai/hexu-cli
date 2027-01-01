@@ -244,6 +244,21 @@ fn probe(s: &str) -> HashMap<String, String> {
         .map(|(k, v)| (k.into(), v.into()))
         .collect()
 }
+/// What to do about a failure that `ssh` reported.
+fn ssh_hint(detail: &str, action: &str, host: &str, local: u16) -> Option<String> {
+    let says = |text| detail.contains(text);
+    if action == "port forward" && (says("Address already in use") || says("cannot listen to port")) {
+        Some(format!("local port {local} is taken; pass a free one with --port"))
+    } else if says("Host key verification failed") || says("Permission denied (") {
+        Some(format!(
+            "check that ssh {host} connects, answering any prompt, then retry"
+        ))
+    } else if says("Could not resolve hostname") {
+        Some("check the host name; hexu ssh --list shows the aliases in your SSH config".into())
+    } else {
+        None
+    }
+}
 fn open_ui(ui: Option<updates::Ui>, url: &str) -> Result {
     let ui = ui.ok_or_else(|| {
         error(
@@ -355,10 +370,14 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
             } else {
                 &o.stderr
             });
-            return Err(error(
+            let failed = error(
                 "unavailable",
                 format!("ssh {action} on {host} failed: {}", detail.trim()),
-            ));
+            );
+            return Err(match ssh_hint(&detail, action, host, local) {
+                Some(hint) => failed.hint(hint),
+                None => failed,
+            });
         }
         Ok(String::from_utf8_lossy(&o.stdout).into())
     };

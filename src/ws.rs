@@ -565,6 +565,7 @@ impl Session {
             15000
         };
         let until = Instant::now() + Duration::from_millis(ms);
+        let hint = "run hexu doctor on the daemon host";
         loop {
             match self.receive(until.saturating_duration_since(Instant::now()))? {
                 Frame::Json(mut j) if j["payload"]["requestId"] == id => {
@@ -578,12 +579,14 @@ impl Session {
                 Frame::Tick => {
                     return Err(failure(format!(
                         "daemon request {name}_request timed out after {ms}ms"
-                    )));
+                    ))
+                    .hint(hint));
                 }
                 Frame::Closed => {
                     return Err(failure(format!(
                         "daemon connection closed while awaiting {name}_request"
-                    )));
+                    ))
+                    .hint(hint));
                 }
                 f if name == "subscribe_terminal" => self.queued.push_back(f),
                 _ => {}
