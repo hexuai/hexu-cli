@@ -43,7 +43,7 @@ pub(super) fn classify(p: &Paths, path: &Path) -> (&'static str, Option<PathBuf>
         if path == p.bin.join(format!("hexu{EXE}")) {
             return ("hexu-managed", link);
         }
-        for n in ["paseo", "hexud", "hexu-ui"] {
+        for n in ["paseo", "hexud", "hexu-server", "hexu-ui"] {
             if path == p.link(n)
                 && let Some(t) = p.target(n).filter(|t| !t.as_os_str().is_empty())
             {
@@ -125,7 +125,7 @@ impl Plan {
                 continue;
             }
             found |= dir == &p.bin;
-            for n in ["paseo", "hexud", "paseo-bun", "hexu", "hexu-ui"] {
+            for n in ["paseo", "hexu-server", "hexud", "paseo-bun", "hexu", "hexu-ui"] {
                 for ext in if cfg!(windows) {
                     &[".exe", ".cmd", ".bat", ".ps1"][..]
                 } else {
@@ -150,6 +150,7 @@ impl Plan {
                         ("hexu", true) => Some(("path.shadowed_hexu", "blocker")),
                         ("hexu", false) => Some(("path.duplicate_hexu", "warning")),
                         ("paseo", true) => Some(("path.shadowed_paseo", "blocker")),
+                        ("hexu-server", true) => Some(("path.shadowed_hexu_server", "blocker")),
                         ("hexud", true) => Some(("path.shadowed_hexud", "blocker")),
                         ("hexu-ui", true) => Some(("path.shadowed_hexu_ui", "warning")),
                         ("paseo-bun", _) => Some(("path.paseo_bun_present", "warning")),
@@ -568,7 +569,7 @@ impl Plan {
                     .and_then(|s| s.parse::<u32>().ok())
                     && status::executable(id).is_some_and(|p| {
                         p.file_name()
-                            .is_some_and(|n| n == "paseo" || n == "hexud")
+                            .is_some_and(|n| n == "paseo" || n == "hexud" || n == "hexu-server")
                     })
                     && sample(&path.join("cmdline")).contains("\0daemon\0")
                 {
@@ -836,7 +837,7 @@ impl Plan {
             );
             if !busy
                 && used.is_ok()
-                && ["paseo", "hexud", "node", "bun"]
+                && ["paseo", "hexud", "hexu-server", "node", "bun"]
                     .iter()
                     .any(|n| d.join(format!("{n}{EXE}")).is_file())
             {

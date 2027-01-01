@@ -4,7 +4,7 @@ fn paseo(s: &str) -> bool {
     let name = s.rsplit('/').next().unwrap_or("");
     matches!(
         name,
-        "paseo" | "hexud" | "paseo-tp" | "paseo-bun" | "paseo.js" | "paseo.mjs"
+        "paseo" | "hexu-server" | "hexud" | "paseo-tp" | "paseo-bun" | "paseo.js" | "paseo.mjs"
     ) || s.contains("@getpaseo/cli")
 }
 #[cfg(any(unix, test))]
@@ -887,6 +887,7 @@ impl Plan {
     pub(super) fn services(&mut self, c: &Cli, p: &Paths) {
         let rehome = Rehome::new(c, p);
         let user = home().join("Library/LaunchAgents");
+        let program = service::program(p).display().to_string();
         for dir in [
             user.clone(),
             "/Library/LaunchAgents".into(),
@@ -922,7 +923,7 @@ impl Plan {
                         "It starts the daemon at login.",
                         "",
                     );
-                    if let Some(new) = launchd(&raw, &p.link("hexud").display().to_string())
+                    if let Some(new) = launchd(&raw, &program)
                         .filter(|_| p.binary().is_some() && !path.is_symlink())
                     {
                         self.fix(
@@ -933,7 +934,11 @@ impl Plan {
                             true,
                             Fix::Relabel(
                                 own.clone(),
-                                rehome.plist(new.replace("sh.paseo.turbopaseo", service::LABEL)),
+                                service::complete_agent(
+                                    &rehome.plist(new.replace("sh.paseo.turbopaseo", service::LABEL)),
+                                    &home(),
+                                    &p.bin,
+                                ),
                             ),
                         );
                         self.manual(&format!(
@@ -943,8 +948,15 @@ impl Plan {
                     }
                     continue;
                 }
-                if let Some(new) = launchd(&raw, &p.link("hexud").display().to_string())
+                if let Some(new) = launchd(&raw, &program)
                     .map(|new| rehome.plist(new))
+                    .map(|new| {
+                        if path == own {
+                            service::complete_agent(&new, &home(), &p.bin)
+                        } else {
+                            new
+                        }
+                    })
                     .filter(|s| s != &raw)
                 {
                     self.finding(
@@ -952,7 +964,7 @@ impl Plan {
                         "warning",
                         &path,
                         "launchd-user",
-                        "LaunchAgent names another program or home",
+                        "LaunchAgent needs an update of its program, home or settings",
                         "Reload after migration.",
                         "",
                     );
@@ -964,7 +976,12 @@ impl Plan {
                             format!("Update {name}"),
                             true,
                             Fix::Write(new),
-                        )
+                        );
+                        let label = name.trim_end_matches(".plist");
+                        self.manual(&format!(
+                            "launchctl bootout gui/$(id -u)/{label}; launchctl bootstrap gui/$(id -u) \"{}\"",
+                            path.display()
+                        ))
                     }
                 }
             }
@@ -1019,12 +1036,14 @@ mod tests {
     fn commands() {
         for old in [
             "paseo",
+            "hexud",
+            "hexu-server",
             "/bin/paseo-bun",
             "node /opt/@getpaseo/cli/index.js",
         ] {
             assert_eq!(
-                rewrite(&format!("{old} daemon run"), "%h/bin/hexud").unwrap(),
-                "%h/bin/hexud daemon run"
+                rewrite(&format!("{old} daemon run"), "%h/bin/hexu-server").unwrap(),
+                "%h/bin/hexu-server daemon run"
             )
         }
         assert!(rewrite("/bin/sh -c 'exec paseo && x'", "/hexu").is_none());
@@ -1042,18 +1061,18 @@ mod tests {
         };
         let new = "%h/.hexu/server/paseo";
         for (old, want) in [
-            ("hexud daemon run --home %h/.paseo", format!("hexud daemon run --home {new}")),
-            ("hexud daemon run --home=%h/.hexu/paseo/ --x", format!("hexud daemon run --home={new} --x")),
-            (r#""hexud" "--home" "%h/.paseo" "--x""#, format!(r#""hexud" "--home" "{new}" "--x""#)),
-            ("sh -c 'exec hexud --home %h/.paseo'", format!("sh -c 'exec hexud --home {new}'")),
-            ("hexud --home %h/.paseo-test", "hexud --home %h/.paseo-test".into()),
-            ("hexud --home /srv/paseo", "hexud --home /srv/paseo".into()),
-            ("hexud daemon run", "hexud daemon run".into()),
+            ("hexu-server daemon run --home %h/.paseo", format!("hexu-server daemon run --home {new}")),
+            ("hexu-server daemon run --home=%h/.hexu/paseo/ --x", format!("hexu-server daemon run --home={new} --x")),
+            (r#""hexu-server" "--home" "%h/.paseo" "--x""#, format!(r#""hexu-server" "--home" "{new}" "--x""#)),
+            ("sh -c 'exec hexu-server --home %h/.paseo'", format!("sh -c 'exec hexu-server --home {new}'")),
+            ("hexu-server --home %h/.paseo-test", "hexu-server --home %h/.paseo-test".into()),
+            ("hexu-server --home /srv/paseo", "hexu-server --home /srv/paseo".into()),
+            ("hexu-server daemon run", "hexu-server daemon run".into()),
         ] {
             assert_eq!(rehome.exec(old), want);
         }
-        let full = format!("hexud --home {}", user.join(".paseo").display());
-        assert_eq!(rehome.exec(&full), format!("hexud --home {new}"));
+        let full = format!("hexu-server --home {}", user.join(".paseo").display());
+        assert_eq!(rehome.exec(&full), format!("hexu-server --home {new}"));
         assert_eq!(
             rehome.plist(format!("<string>{}</string>", user.join(".paseo").display())),
             format!("<string>{}</string>", rehome.home.display())
@@ -1063,9 +1082,14 @@ mod tests {
     fn launch_agent() {
         let b = "<key>ProgramArguments</key><array><string>node</string><string>paseo.js</string><string>daemon</string></array>";
         assert_eq!(
-            launchd(b, "/A&B/hexud").unwrap(),
-            "<key>ProgramArguments</key><array><string>/A&amp;B/hexud</string><string>daemon</string></array>"
+            launchd(b, "/A&B/hexu-server").unwrap(),
+            "<key>ProgramArguments</key><array><string>/A&amp;B/hexu-server</string><string>daemon</string></array>"
         );
         assert!(launchd("<dict/>", "/hexu").is_none());
+        let old = "<key>ProgramArguments</key><array><string>/Users/me/.local/bin/hexud</string><string>daemon</string></array>";
+        let program = "/Users/me/.local/opt/hexu/current/hexu-server";
+        let new = launchd(old, program).unwrap();
+        assert_eq!(new, old.replace("/Users/me/.local/bin/hexud", program));
+        assert_eq!(launchd(&new, program).unwrap(), new);
     }
 }

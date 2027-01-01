@@ -572,7 +572,7 @@ impl Fixture {
         file
     }
     fn release(&self, script: &str) -> PathBuf {
-        let path = self.exe("prefix/opt/hexu/paseo-test/hexud", script);
+        let path = self.exe("prefix/opt/hexu/paseo-test/hexu-server", script);
         self.put("prefix/opt/hexu/paseo-test/.hexu-tag", "v1-hexu-1\n");
         std::os::unix::fs::symlink("paseo-test", self.path("prefix/opt/hexu/current"))
             .unwrap();
@@ -863,7 +863,7 @@ fn foreign_systemd_status_and_migration() {
     assert!(action["backup_path"].is_null());
     assert_eq!(read(&unit), original, "upstream Paseo keeps its unit");
     let own = read(f.path("cfg/systemd/user/hexu.service"));
-    assert!(own.contains("/bin/hexud daemon run"), "{own}");
+    assert!(own.contains("/bin/hexu-server daemon run"), "{own}");
     assert!(own.contains("Conflicts=paseo.service\nAfter=paseo.service\n"));
     assert_eq!(read(f.path("calls")), "reload\n");
     let service = &f.data(&["service"])["service"];
@@ -1363,7 +1363,7 @@ fn migration_moves_the_home_only_when_asked_and_stopped() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn migration_names_the_home_as_hexu_does_in_its_unit() {
+fn migration_names_the_command_and_home_as_hexu_does_in_its_unit() {
     let f = Fixture::new();
     f.release("echo '{\"pid\":null}'");
     f.exe(
@@ -1371,7 +1371,10 @@ fn migration_names_the_home_as_hexu_does_in_its_unit() {
         r#"case "$2" in is-active) echo inactive;; is-enabled) echo enabled;; esac"#,
     );
     f.put(".paseo/paseo.db", "sessions");
+    // An installation from before `hexu-server` was the name of the command.
     let exe = f.path("prefix/bin/hexud");
+    let program = f.path("prefix/opt/hexu/current/hexu-server");
+    std::os::unix::fs::symlink(&program, &exe).unwrap();
     let unit = f.put(
         "cfg/systemd/user/hexu.service",
         &format!(
@@ -1384,8 +1387,17 @@ fn migration_names_the_home_as_hexu_does_in_its_unit() {
     let seen = plain(&["migrate"]);
     assert!(seen["findings"].as_array().unwrap().iter().any(|f| f["id"] == "service.stale_systemd_user"));
     assert_eq!(read(&unit), old);
+    assert_eq!(plain(&["status"])["link"], json!(exe));
     plain(&["migrate", "--fix"]);
-    assert_eq!(read(&unit), old.replace("%h/.paseo", "%h/.hexu/server/paseo"));
+    let link = f.path("prefix/bin/hexu-server");
+    assert_eq!(
+        read(&unit),
+        old.replace("%h/.paseo", "%h/.hexu/server/paseo")
+            .replace(exe.to_str().unwrap(), link.to_str().unwrap())
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), program);
+    assert_eq!(fs::read_link(&exe).unwrap(), program, "scripts may still use it");
+    assert_eq!(plain(&["status"])["link"], json!(link));
     assert_eq!(plain(&["migrate", "--fix"])["changed"], false);
 }
 
@@ -1449,10 +1461,10 @@ fn migration_moves_turbopaseo_to_hexu() {
     assert_eq!(read(f.path(".paseo/paseo.db")), "sessions");
     assert_eq!(fs::read_link(f.path(".hexu/server/paseo")).unwrap(), f.path(".paseo"));
 
-    // The service runs hexud with the limits of before, and starts on login in place of the old one.
+    // The service runs hexu-server with the limits of before, and starts on login in place of the old one.
     let own = read(f.path("cfg/systemd/user/hexu.service"));
-    assert!(own.contains("bin/hexud daemon run --home %h/.hexu/server/paseo"), "{own}");
-    assert!(own.contains("bin/hexud daemon restart --home %h/.hexu/server/paseo"), "{own}");
+    assert!(own.contains("bin/hexu-server daemon run --home %h/.hexu/server/paseo"), "{own}");
+    assert!(own.contains("bin/hexu-server daemon restart --home %h/.hexu/server/paseo"), "{own}");
     assert!(!own.contains("paseo-tp"), "{own}");
     assert!(own.contains("Description=hexu daemon\n") && !own.contains("Paseo Daemon"), "{own}");
     assert_eq!(
@@ -1488,7 +1500,7 @@ fn migration_moves_turbopaseo_to_hexu() {
     assert!(!f.path("prefix/share/applications/turbopaseo.desktop").exists());
     assert_eq!(
         fs::read_link(f.path("prefix/bin/paseo")).unwrap(),
-        f.path("prefix/opt/hexu/current/hexud")
+        f.path("prefix/opt/hexu/current/hexu-server")
     );
     let again = plain(&["migrate", "--fix"]);
     assert_eq!(again["changed"], false, "{}", again["applied"]);

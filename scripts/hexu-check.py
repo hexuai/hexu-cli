@@ -22,13 +22,13 @@ from pathlib import Path
 PASEO = """#!/bin/sh
 case "$1" in --unpack=*) ;; *) exit 1 ;; esac
 mkdir "${1#--unpack=}" && cd "${1#--unpack=}" || exit 1
-printf '#!/bin/sh\\necho %s\\n' > hexud
-chmod 755 hexud
-ln -s hexud paseo
+printf '#!/bin/sh\\necho %s\\n' > hexu-server
+chmod 755 hexu-server
+ln -s hexu-server paseo
 printf '{"version":"1.2.3"}' > package.json
 """
 # Older releases have the program only as `paseo`.
-OLD_PASEO = PASEO.replace("ln -s hexud paseo", "mv hexud paseo")
+OLD_PASEO = PASEO.replace("ln -s hexu-server paseo", "mv hexu-server paseo")
 UI = """#!/bin/sh
 case "$1" in
   --version) echo "hexu-ui 0.0.0"; exit 0 ;;
@@ -115,7 +115,7 @@ def check_install(hexu: str) -> None:
 
         def installed() -> tuple[str, bool]:
             paseo = subprocess.run(
-                [f"{root}/bin/hexud"], check=True, capture_output=True, text=True, timeout=60
+                [f"{root}/bin/hexu-server"], check=True, capture_output=True, text=True, timeout=60
             )
             entry = Path(root) / "share/applications/hexu.desktop"
             assert entry.exists() == (Path(root) / "bin/hexu-ui").exists()
@@ -136,7 +136,7 @@ def check_install(hexu: str) -> None:
         if has_ui:
             assert "Name=hexu" in (apps_dir / "hexu.desktop").read_text(encoding="utf-8")
         assert other.read_text(encoding="utf-8") == "other install"
-        commands = ["hexud", "hexu-ui"][: len(names)]
+        commands = ["hexu-server", "hexu-ui"][: len(names)]
         assert sorted(os.listdir(links)) == sorted(["paseo", *commands]), "a draft stays"
         for command in commands:
             assert os.readlink(links / command) == str(opt / "current" / command)
@@ -150,16 +150,16 @@ def check_install(hexu: str) -> None:
         assert installed() == ("two", False)
         assert other.read_text(encoding="utf-8") == "other install"
         other.unlink()
-        (links / "hexud").rename(other)
+        (links / "hexu-server").rename(other)
         assert json.loads(run("install").stdout)["changed"] is True
         assert installed() == ("two", False)
-        assert os.readlink(other) == os.readlink(links / "hexud") == str(opt / "current/paseo")
+        assert os.readlink(other) == os.readlink(links / "hexu-server") == str(opt / "current/paseo")
         assert str(other) not in run("doctor").stdout
         other.unlink()
         assert str(other) in run("doctor").stdout
         assert run("rollback").returncode == 0
-        assert os.readlink(other) == os.readlink(links / "hexud") == str(opt / "current/hexud")
-        assert os.readlink(opt / "current/paseo") == "hexud"
+        assert os.readlink(other) == os.readlink(links / "hexu-server") == str(opt / "current/hexu-server")
+        assert os.readlink(opt / "current/paseo") == "hexu-server"
         assert run("rollback").returncode == 0 and installed() == ("two", False)
         other.unlink()
         other.symlink_to("/another/installation/paseo")
@@ -190,24 +190,29 @@ def check_install(hexu: str) -> None:
         assert (opt / "previous").read_text() == f"{kept[1]}\n"
         assert run("rollback").returncode == 0
         assert os.readlink(opt / "current") == kept[1] and installed() == ("two", False)
-        assert sorted(os.listdir(links)) == ["hexud", "paseo"], "a draft stays"
+        assert sorted(os.listdir(links)) == ["hexu-server", "paseo"], "a draft stays"
         store = ["versions"] if has_ui else []
         assert sorted(os.listdir(opt)) == ["current", *kept, "previous", "release", *store]
         assert run("remove").returncode == 0
         assert os.readlink(other) == "/another/installation/paseo"
-        assert not (links / "hexud").is_symlink()
+        assert not (links / "hexu-server").is_symlink()
 
         other.unlink()
         assert run("install", str(local)).returncode == 0
-        assert os.readlink(other) == os.readlink(links / "hexud") == str(opt / "current/hexud")
+        assert os.readlink(other) == os.readlink(links / "hexu-server") == str(opt / "current/hexu-server")
+        # An earlier link of hexu keeps working. Installing creates none.
+        assert sorted(os.listdir(links)) == ["hexu-server", "paseo"]
+        (links / "hexud").symlink_to(opt / "current/paseo")
+        assert json.loads(run("install", str(local)).stdout)["changed"] is True
+        assert os.readlink(links / "hexud") == str(opt / "current/hexu-server")
         assert run("remove").returncode == 0 and os.listdir(links) == []
-        (links / "hexud").write_text("other", encoding="utf-8")
+        (links / "hexu-server").write_text("other", encoding="utf-8")
         done = run("install", str(local))
-        assert done.returncode == 4 and os.listdir(links) == ["hexud"], done
-        assert (links / "hexud").read_text(encoding="utf-8") == "other"
+        assert done.returncode == 4 and os.listdir(links) == ["hexu-server"], done
+        assert (links / "hexu-server").read_text(encoding="utf-8") == "other"
 
         # Exercise `hexu update --check`, `--only hexu-ui`, and Linux `--appimage`.
-        (links / "hexud").unlink()
+        (links / "hexu-server").unlink()
         server_latest = "hexu-server-v1.2.3-4"
         ui_latest = "hexu-ui-v1.2.3-4"
         release(server_latest, ui_latest, PASEO % "four", UI)
@@ -252,7 +257,7 @@ def check_transcribe(folder: Path, run) -> None:
         digest = hashlib.sha256((served / "library.tar.gz").read_bytes()).hexdigest()
 
         def release(name: str, sha256: str) -> str:
-            """A hexud stand-in whose files hold a manifest."""
+            """A hexu-server stand-in whose files hold a manifest."""
             manifest = json.dumps({"version": "1", "url": url, "sha256": sha256})
             program = folder / name
             program.write_text(f"{PASEO % name}printf '%s' '{manifest}' > transcribe.json\n", encoding="utf-8")
@@ -853,7 +858,7 @@ def main() -> None:
         fails("not_found", "rollback")
         links = Path(root) / "bin"
         links.mkdir()
-        cli = links / ("hexud.cmd" if os.name == "nt" else "hexud")
+        cli = links / ("hexu-server.cmd" if os.name == "nt" else "hexu-server")
         original = links / ("paseo.cmd" if os.name == "nt" else "paseo")
         for path in (cli, original):
             path.write_text("other install", encoding="utf-8")
@@ -881,13 +886,13 @@ def main() -> None:
         mig_release = Path(root) / "opt/hexu/paseo-0.23.0-porffor-test"
         mig_release.mkdir(parents=True)
         (mig_release / ".hexu-tag").write_text("v0.23.0-test\n", encoding="utf-8")
-        mig_bin = mig_release / ("hexud.exe" if os.name == "nt" else "hexud")
+        mig_bin = mig_release / ("hexu-server.exe" if os.name == "nt" else "hexu-server")
         mig_bin.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
         if os.name == "nt":
             (Path(root) / "opt/hexu/current").write_text(f"{mig_release.name}\n", encoding="utf-8")
         else:
             os.symlink(mig_release.name, Path(root) / "opt/hexu/current")
-            os.symlink(str(Path(root) / "opt/hexu/current/hexud"), cli)
+            os.symlink(str(Path(root) / "opt/hexu/current/hexu-server"), cli)
         # original (bin/paseo) currently holds "other install"
         dry_mig = data("migrate", "--dry-run", "--apply")
         assert dry_mig["dry_run"] is True and dry_mig["changed"] is False
@@ -911,7 +916,7 @@ def main() -> None:
             if sys.platform == "linux":
                 assert "/usr/bin/paseo daemon run" in unit_file.read_text(encoding="utf-8")
                 taken_over = hexu_unit.read_text(encoding="utf-8")
-                assert "hexud daemon run" in taken_over and "Conflicts=paseo.service" in taken_over
+                assert "hexu-server daemon run" in taken_over and "Conflicts=paseo.service" in taken_over
             again_mig = data("migrate", "--fix")
             assert again_mig["changed"] is False and again_mig["applied"] == []
             unit_file.unlink(missing_ok=True)

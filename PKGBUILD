@@ -40,9 +40,9 @@ package_hexu() {
   fi
 
   install -dm755 "${pkgdir}/usr/lib" "${pkgdir}/usr/bin"
-  "${_root}/dist/hexud-${_arch_name}" --unpack="${pkgdir}/usr/lib/hexu"
-  ln -s ../lib/hexu/hexud "${pkgdir}/usr/bin/hexud"
-  ln -s hexud "${pkgdir}/usr/bin/paseo"
+  "${_root}/dist/hexu-server-${_arch_name}" --unpack="${pkgdir}/usr/lib/hexu"
+  ln -s ../lib/hexu/hexu-server "${pkgdir}/usr/bin/hexu-server"
+  ln -s hexu-server "${pkgdir}/usr/bin/paseo"
   install -Dm755 "${_root}/dist/hexu-${_arch_name}" "${pkgdir}/usr/bin/hexu"
 }
 

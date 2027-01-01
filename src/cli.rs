@@ -371,8 +371,8 @@ impl Cli {
                         .filter(|s| !s.is_empty() && (!target || !s.trim().is_empty()))
                         .ok_or_else(|| usage(format!("{key} needs a value")))?;
                     let v = match v.as_str() {
-                        // The former name, which older versions of hexu-ui and scripts pass.
-                        "hexud" if canonical == "--only" => "daemon",
+                        // `hexud` is the former name, which older versions of hexu-ui and scripts pass.
+                        "hexud" | "server" | "hexu-server" if canonical == "--only" => "daemon",
                         v => v,
                     };
                     if opt["enum"].is_array() && !opt.arr("enum").iter().any(|x| x == v) {
@@ -592,14 +592,16 @@ mod tests {
     }
     #[test]
     fn component_selection() {
-        for target in ["hexu", "ui", "daemon", "hexu-ui", "hexud"] {
+        for target in ["hexu", "ui", "daemon", "hexu-ui"] {
             let c = parse(&["upgrade", "--only", target, "--check"]).unwrap();
             assert_eq!(c.command, "update");
             assert_eq!(c.arg("only"), target);
             assert!(c.has("check"));
         }
         for command in ["update", "rollback"] {
-            assert!(parse(&[command, "--only", "hexud"]).is_ok(), "{command}");
+            for name in ["hexud", "server", "hexu-server"] {
+                assert_eq!(parse(&[command, "--only", name]).unwrap().arg("only"), "daemon");
+            }
         }
         assert!(parse(&["update", "--only", "other"]).is_err());
         for key in ["hexu", "ui", "daemon"] {

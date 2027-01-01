@@ -1445,7 +1445,11 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
             c.note("open the desktop client: hexu-ui")
         }
         if changed && !preserve {
-            c.note("start the daemon with hexu start, or switch a running daemon with hexu restart")
+            c.note("start the daemon with hexu start, or switch a running daemon with hexu restart");
+            #[cfg(target_os = "macos")]
+            if service::status(|| None).is_null() {
+                c.note("to have launchd start it at login and keep it running: hexu service install, then hexu service start")
+            }
         }
         return Ok(());
     }

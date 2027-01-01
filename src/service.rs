@@ -4,7 +4,7 @@ pub const UNIT: &str = "hexu.service";
 /// The unit of upstream Paseo. hexu reports and controls it while there is no `hexu.service`.
 #[cfg(target_os = "linux")]
 pub const PASEO_UNIT: &str = "paseo.service";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 pub const LABEL: &str = "ai.hexu.service";
 
 /// Windows scheduled task of the daemon.
@@ -63,7 +63,7 @@ fn managed_exec(exec: &str) -> bool {
         Some(b'"' | b'\'') => exec[1..].split(exec.as_bytes()[0] as char).next(),
         _ => exec.split_whitespace().next(),
     };
-    program.is_some_and(|path| path.rsplit('/').next() == Some("hexud"))
+    program.is_some_and(|path| matches!(path.rsplit('/').next(), Some("hexu-server" | "hexud")))
 }
 
 #[cfg(target_os = "linux")]
@@ -152,9 +152,20 @@ pub fn status(_daemon_running: impl FnOnce() -> Option<bool>) -> Json {
         let find = |matches: &dyn Fn(&str) -> bool| {
             agents.iter().find_map(|p| {
                 let n = p.file_name()?.to_str()?;
-                matches(n).then(
-                    || json!({"manager":"launchd","unit":n,"path":p,"enabled":"unknown","active":"unknown"}),
-                )
+                matches(n).then(|| {
+                    let label = n.trim_end_matches(".plist");
+                    let domain = launchd_domain();
+                    json!({
+                        "manager": "launchd",
+                        "unit": n,
+                        "path": p,
+                        "enabled": agent_enabled(
+                            query("launchctl", &["print-disabled", &domain]).as_deref(),
+                            label,
+                        ),
+                        "active": agent_active(&format!("{domain}/{label}")),
+                    })
+                })
             })
         };
         find(&|n| n == format!("{LABEL}.plist"))
@@ -186,9 +197,9 @@ pub fn status(_daemon_running: impl FnOnce() -> Option<bool>) -> Json {
 #[cfg(target_os = "linux")]
 pub fn target(p: &Paths) -> String {
     if p.prefix == home().join(".local") {
-        "%h/.local/bin/hexud".into()
+        "%h/.local/bin/hexu-server".into()
     } else {
-        p.link("hexud").display().to_string()
+        p.link(install::SERVER).display().to_string()
     }
 }
 #[cfg(any(target_os = "linux", test))]
@@ -353,6 +364,9 @@ fn manage(p: &Paths, action: &str, force: bool) -> Result {
                 }
             }
             p.required()?;
+            // The unit names the link, which an update of only `hexu` does not create.
+            p.check_link()?;
+            p.link_paseo()?;
             write_unit(p, &path, force)
         }
         "remove" | "uninstall" => {
@@ -374,34 +388,147 @@ pub fn xml(s: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
+/// Keys of the LaunchAgent besides its name, program and environment.
+#[cfg(any(target_os = "macos", test))]
+const AGENT_SETTINGS: [(&str, &str); 4] = [
+    ("RunAtLoad", "<true/>"),
+    ("KeepAlive", "<true/>"),
+    ("ThrottleInterval", "<integer>5</integer>"),
+    ("ProcessType", "<string>Interactive</string>"),
+];
+/// launchd starts agents with only the system folders on PATH, where no provider is found.
+#[cfg(any(target_os = "macos", test))]
+fn agent_environment(user: &Path, bin: &Path) -> String {
+    let mut dirs: Vec<String> = vec![];
+    for dir in [bin.display().to_string(), user.join(".local/bin").display().to_string()]
+        .into_iter()
+        .chain(
+            ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+                .map(String::from),
+        )
+    {
+        if !dir.contains(':') && !dirs.contains(&dir) {
+            dirs.push(dir)
+        }
+    }
+    format!(
+        "<dict><key>HOME</key><string>{}</string><key>PATH</key><string>{}</string></dict>",
+        xml(&user.display().to_string()),
+        xml(&dirs.join(":"))
+    )
+}
+#[cfg(any(target_os = "macos", test))]
+fn agent(program: &Path, dir: &Path, user: &Path, bin: &Path) -> String {
+    let words: String = [
+        &*program.to_string_lossy(),
+        "daemon",
+        "run",
+        "--home",
+        &*dir.to_string_lossy(),
+    ]
+    .map(|word| format!("<string>{}</string>", xml(word)))
+    .concat();
+    let body = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>{LABEL}</string>
+<key>ProgramArguments</key><array>{words}</array>
+</dict></plist>
+"#
+    );
+    complete_agent(&body, user, bin)
+}
+/// Adds the keys that `body`, a LaunchAgent of hexu, lacks. Those that are there stay.
+#[cfg(any(target_os = "macos", test))]
+pub fn complete_agent(body: &str, user: &Path, bin: &Path) -> String {
+    let Some((head, tail)) = body.rsplit_once("</dict>") else {
+        return body.into();
+    };
+    let environment = agent_environment(user, bin);
+    let mut added = String::new();
+    for (key, value) in AGENT_SETTINGS
+        .into_iter()
+        .chain([("EnvironmentVariables", environment.as_str())])
+    {
+        if !body.contains(&format!("<key>{key}</key>")) {
+            added += &format!("<key>{key}</key>{value}\n")
+        }
+    }
+    format!("{head}{added}</dict>{tail}")
+}
+/// The state that `launchctl print` tells of an agent. `code` is its exit status.
+#[cfg(any(target_os = "macos", test))]
+fn agent_state(code: Option<i32>, text: &str) -> &'static str {
+    match code {
+        Some(0) => match text.lines().find_map(|l| l.trim().strip_prefix("state = ")) {
+            Some("running") => "active",
+            Some(_) => "inactive",
+            None => "unknown",
+        },
+        // The agent is not loaded.
+        Some(113) => "inactive",
+        _ => "unknown",
+    }
+}
+/// Whether an agent starts at login, from `launchctl print-disabled`. It lists only agents that were
+/// enabled or disabled by hand, as `true` and `false` for disabled before macOS 13.
+#[cfg(any(target_os = "macos", test))]
+fn agent_enabled(text: Option<&str>, label: &str) -> &'static str {
+    let Some(text) = text else {
+        return "unknown";
+    };
+    let name = format!("\"{label}\" => ");
+    match text.lines().find_map(|l| l.trim().strip_prefix(&name)) {
+        Some("disabled" | "true") => "disabled",
+        _ => "enabled",
+    }
+}
+#[cfg(target_os = "macos")]
+fn launchd_domain() -> String {
+    format!("gui/{}", unsafe { libc::getuid() })
+}
+#[cfg(target_os = "macos")]
+fn agent_active(name: &str) -> &'static str {
+    files::run(Command::new("launchctl").args(["print", name]), 2).map_or("unknown", |out| {
+        agent_state(out.status.code(), &String::from_utf8_lossy(&out.stdout))
+    })
+}
+/// The program that the LaunchAgent names. `current` follows updates.
+#[cfg(target_os = "macos")]
+pub fn program(p: &Paths) -> PathBuf {
+    p.binary().unwrap_or_else(|| p.active().join(install::SERVER))
+}
 #[cfg(target_os = "macos")]
 fn manage(p: &Paths, action: &str) -> Result {
-    let domain = format!("gui/{}", unsafe { libc::getuid() });
+    let domain = launchd_domain();
     let name = format!("{domain}/{LABEL}");
     let path = home().join(format!("Library/LaunchAgents/{LABEL}.plist"));
     let file = path.to_string_lossy();
+    let loaded = || {
+        files::run(Command::new("launchctl").args(["print", &name]), 2)
+            .is_ok_and(|out| out.status.success())
+    };
     match action {
         "install" => {
             p.required()?;
             if path.exists() {
-                return Err(error("conflict", "hexu-server LaunchAgent already exists"));
+                return Err(error("conflict", "hexu-server LaunchAgent already exists")
+                    .hint("update it in place with hexu migrate --fix"));
             }
-            private(
-                &path,
-                format!(
-                    r#"<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>Label</key><string>{LABEL}</string><key>ProgramArguments</key><array><string>{}</string><string>daemon</string><string>run</string><string>--home</string><string>{}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>
-"#,
-                    xml(&p.link("hexud").display().to_string()),
-                    xml(&p.home.display().to_string())
-                ),
-            )
+            private(&path, agent(&program(p), &p.home, &home(), &p.bin))?;
+            // An earlier `hexu service disable` outlives the file.
+            if let Err(e) = execute("launchctl", &["enable", &name]) {
+                warn(e.message)
+            }
+            Ok(())
         }
         "remove" | "uninstall" => {
             fs::remove_file(path)?;
             Ok(())
         }
-        "start" => execute("launchctl", &["bootstrap", &domain, &file]),
+        "start" | "restart" if !loaded() => execute("launchctl", &["bootstrap", &domain, &file]),
+        "start" => execute("launchctl", &["kickstart", &name]),
         "restart" => execute("launchctl", &["kickstart", "-k", &name]),
         "stop" => execute("launchctl", &["bootout", &name]),
         _ => execute("launchctl", &[action, &name]),
@@ -608,12 +735,80 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_launch_agent_has_what_launchd_does_not_set() {
+        let user = Path::new("/Users/me & co");
+        let body = agent(
+            &user.join(".local/opt/hexu/current/hexu-server"),
+            &user.join(".hexu/server/paseo"),
+            user,
+            &user.join(".local/bin"),
+        );
+        for part in [
+            "<key>Label</key><string>ai.hexu.service</string>",
+            "<array><string>/Users/me &amp; co/.local/opt/hexu/current/hexu-server</string><string>daemon</string><string>run</string><string>--home</string><string>/Users/me &amp; co/.hexu/server/paseo</string></array>",
+            "<key>EnvironmentVariables</key><dict><key>HOME</key><string>/Users/me &amp; co</string><key>PATH</key><string>/Users/me &amp; co/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>",
+            "<key>RunAtLoad</key><true/>",
+            "<key>KeepAlive</key><true/>",
+            "<key>ThrottleInterval</key><integer>5</integer>",
+            "<key>ProcessType</key><string>Interactive</string>",
+        ] {
+            assert_eq!(body.matches(part).count(), 1, "{part}\n{body}");
+        }
+        assert!(body.ends_with("</dict></plist>\n"), "{body}");
+        assert_eq!(complete_agent(&body, user, &user.join(".local/bin")), body);
+        let custom = agent_environment(user, Path::new("/opt/tools/bin"));
+        assert!(custom.contains("<string>/opt/tools/bin:/Users/me &amp; co/.local/bin:/opt/homebrew/bin:"));
+    }
+
+    #[test]
+    fn an_earlier_launch_agent_gets_only_missing_keys() {
+        let old = "<plist version=\"1.0\"><dict><key>Label</key><string>ai.hexu.service</string><key>EnvironmentVariables</key><dict><key>A</key><string>b</string></dict><key>RunAtLoad</key><true/><key>KeepAlive</key><false/></dict></plist>\n";
+        let new = complete_agent(old, Path::new("/Users/me"), Path::new("/Users/me/.local/bin"));
+        assert_eq!(
+            new,
+            old.replace(
+                "</dict></plist>",
+                "<key>ThrottleInterval</key><integer>5</integer>\n<key>ProcessType</key><string>Interactive</string>\n</dict></plist>"
+            )
+        );
+    }
+
+    #[test]
+    fn launchctl_tells_the_state_of_the_agent() {
+        let print = |state: &str| {
+            format!("gui/501/ai.hexu.service = {{\n\tactive count = 1\n\tpath = /Users/me/Library/LaunchAgents/ai.hexu.service.plist\n\ttype = LaunchAgent\n\tstate = {state}\n\n\tprogram = /bin/hexu-server\n\tendpoints = {{\n\t\tstate = running\n\t}}\n}}")
+        };
+        assert_eq!(agent_state(Some(0), &print("running")), "active");
+        assert_eq!(agent_state(Some(0), &print("not running")), "inactive");
+        assert_eq!(agent_state(Some(0), &print("spawn scheduled")), "inactive");
+        assert_eq!(agent_state(Some(0), ""), "unknown");
+        assert_eq!(agent_state(Some(113), ""), "inactive");
+        assert_eq!(agent_state(Some(1), ""), "unknown");
+        assert_eq!(agent_state(None, ""), "unknown");
+
+        let list = |value: &str| {
+            format!("disabled services = {{\n\t\t\"ai.hexu.service.other\" => disabled\n\t\t\"ai.hexu.service\" => {value}\n\t}}")
+        };
+        for (value, want) in [
+            ("disabled", "disabled"),
+            ("true", "disabled"),
+            ("enabled", "enabled"),
+            ("false", "enabled"),
+        ] {
+            assert_eq!(agent_enabled(Some(&list(value)), LABEL), want);
+        }
+        assert_eq!(agent_enabled(Some("disabled services = {\n\t}"), LABEL), "enabled");
+        assert_eq!(agent_enabled(None, LABEL), "unknown");
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn ownership_checks_the_executable() {
         assert!(managed_exec(
-            r#"-"/opt/custom prefix/bin/hexud" daemon run"#
+            r#"-"/opt/custom prefix/bin/hexu-server" daemon run"#
         ));
+        assert!(managed_exec("%h/.local/bin/hexud daemon run"));
         assert!(!managed_exec("/bin/paseo-bun daemon run"));
         assert!(!managed_exec("/bin/paseo daemon run --home /tmp/hexud"));
     }
