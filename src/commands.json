@@ -3361,7 +3361,7 @@
     },
     {
       "name": "term wait",
-      "description": "Wait for a terminal command to finish and exit with its exit code.",
+      "description": "Wait for a terminal command to finish and exit with its exit code. Fails if none was recorded: killed, or not started by hexu term run on this host.",
       "effects": "read_only",
       "mutating": false,
       "args": [
