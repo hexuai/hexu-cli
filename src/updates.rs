@@ -1273,11 +1273,13 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
                 Ok(false)
             }
         });
-        let b = s.spawn(|| match ui_asset(image).filter(|_| ui).zip(t.ui.as_deref()) {
-            Some(((name, _), ui_tag)) => {
-                Ok(net.desktop(ui_tag, name)?.map(|source| source.sum))
+        let b = s.spawn(|| -> Result<Option<String>> {
+            match ui_asset(image).filter(|_| ui).zip(t.ui.as_deref()) {
+                Some(((name, _), ui_tag)) => {
+                    Ok(net.desktop(ui_tag, name)?.map(|source| source.sum))
+                }
+                None => Ok(None),
             }
-            None => Ok(None),
         });
         let existing = ui.then(|| installed_ui(p)).flatten();
         Ok((a.join().unwrap()?, b.join().unwrap()?, existing))
