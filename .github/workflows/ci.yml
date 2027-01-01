@@ -71,18 +71,16 @@ jobs:
           HEXU_PASEO_DIR: ${{ github.workspace }}/.deps/hexu-paseo
         run: |
           cargo test --locked
-          cargo test --manifest-path installer/Cargo.toml --locked
           cargo build --locked --bin hexu
           target_dir="${CARGO_TARGET_DIR:-target}"
           python3 scripts/hexu-check.py "$target_dir/debug/hexu"
           node --test scripts/install.test.ts
-      - name: Cross-check Windows x64 (CLI + installer)
+      - name: Cross-check Windows x64
         if: matrix.host == 'windows-x64'
         env:
           HEXU_PASEO_DIR: ${{ github.workspace }}/.deps/hexu-paseo
         run: |
           cargo xwin test --locked --no-run --target x86_64-pc-windows-msvc
-          cargo xwin check --manifest-path installer/Cargo.toml --locked --bins --target x86_64-pc-windows-msvc
 
   check-macos:
     name: Cross-check macOS (${{ matrix.label }})

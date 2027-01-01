@@ -101,13 +101,7 @@ fn mounts(cfg: &Json, p: &Paths) -> Result<Vec<String>> {
     let mut names = vec![];
     let mut wanted = vec![];
     let runtime = PathBuf::from(var("XDG_RUNTIME_DIR").unwrap_or_default());
-    for (name, folder) in [
-        ("tmp-mount", "/tmp"),
-        ("var-tmp-mount", "/var/tmp"),
-        ("cache-mount", "~/.cache"),
-        ("scratch-mount", "~/.scratch"),
-        ("npm-mount", "~/.npm"),
-    ] {
+    for (name, folder) in shadows::FIXED_MOUNTS {
         let src = value(cfg, name);
         if src == "none" {
             continue;
@@ -168,15 +162,72 @@ fn mounts(cfg: &Json, p: &Paths) -> Result<Vec<String>> {
             cmd.extend(["--setenv".into(), v.into(), f.display().to_string()])
         }
     }
-    if dirs.is_empty() {
+    let mut scoped = vec![];
+    let mut readonly = vec![];
+    let legacy_count = dirs.len();
+    for rule in shadows::resolve_rules(cfg, &p.home, false)? {
+        let target = Path::new(&rule.target);
+        if rule.workspace_id.is_some() {
+            scoped.push(rule);
+            continue;
+        }
+        if let Some(src) = rule.source {
+            cmd.extend([
+                if rule.read_only {
+                    "--ro-bind"
+                } else {
+                    "--bind"
+                }
+                .into(),
+                src,
+                rule.target.clone(),
+            ]);
+        } else {
+            cmd.extend(["--perms", "0700", "--tmpfs", &rule.target].map(String::from));
+            if rule.read_only {
+                cmd.extend(["--remount-ro", &rule.target].map(String::from));
+            }
+        }
+        if rule.read_only {
+            readonly.push(target.to_owned());
+        } else {
+            dirs.push(target.to_owned());
+        }
+        wanted.push(rule.target);
+    }
+    if !scoped.is_empty() {
+        cmd.extend([
+            "--setenv".into(),
+            "PASEO_WORKSPACE_SHADOWS".into(),
+            json!(scoped).to_string(),
+        ]);
+        wanted.push("workspace directory shadows".into());
+    }
+    if !readonly.is_empty() || dirs.len() > legacy_count || !scoped.is_empty() {
+        names.push("hexu config unset directory-shadows".into());
+    }
+    if wanted.is_empty() {
         return Ok(vec![]);
     }
     cmd.push("--".into());
-    let script = r#"for folder in "$XDG_RUNTIME_DIR" "$@"; do test -d "$folder" && test -w "$folder" && test -x "$folder" || exit 1; done"#;
+    if legacy_count != 0 {
+        dirs.push(runtime);
+    }
+    let script = r#"
+        writable=true
+        for folder do
+            if [ "$folder" = -- ]; then writable=false; continue; fi
+            test -d "$folder" && test -x "$folder" || exit 1
+            if "$writable"; then test -w "$folder" || exit 1
+            else test -r "$folder" && ! test -w "$folder" || exit 1
+            fi
+        done"#;
     let probe = Command::new(&cmd[0])
         .args(&cmd[1..])
         .args(["sh", "-c", script, "sh"])
         .args(dirs)
+        .arg("--")
+        .args(readonly)
         .output();
     if !probe.as_ref().is_ok_and(|o| o.status.success()) {
         let detail = probe.map_or_else(

@@ -5,4 +5,5 @@
 | [Architecture](architecture.md) | CLI and installer ownership, independent release tracks, Tokio gateway, and install layout |
 | [Development](development.md) | Building, testing with `gust`, cross-compiling Windows/macOS, and release tags |
 | [Headless CLI and update channels](headless.md) | Run or resume a turn from stdin and choose a release channel |
+| [Directory shadows](user/directory-shadows.md) | Hide or redirect directories on Linux, globally or for one workspace |
 | [Agent guidelines](../AGENTS.md) | Repository conventions, locked builds, and safety constraints |

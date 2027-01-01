@@ -2849,6 +2849,7 @@
                   "cache-mount",
                   "scratch-mount",
                   "npm-mount",
+                  "directory-shadows",
                   "ugit",
                   "worktrees-root",
                   "workspace-sandbox",
@@ -2905,6 +2906,7 @@
             "cache-mount",
             "scratch-mount",
             "npm-mount",
+            "directory-shadows",
             "ugit",
             "worktrees-root",
             "workspace-sandbox",
@@ -2944,6 +2946,7 @@
             "cache-mount",
             "scratch-mount",
             "npm-mount",
+            "directory-shadows",
             "ugit",
             "worktrees-root",
             "workspace-sandbox",
@@ -2992,6 +2995,7 @@
             "cache-mount",
             "scratch-mount",
             "npm-mount",
+            "directory-shadows",
             "ugit",
             "worktrees-root",
             "workspace-sandbox",
@@ -3038,6 +3042,7 @@
             "cache-mount",
             "scratch-mount",
             "npm-mount",
+            "directory-shadows",
             "ugit",
             "worktrees-root",
             "workspace-sandbox",
@@ -3070,7 +3075,8 @@
         "hexu config set memory 16G",
         "hexu config set memory 50%",
         "hexu config set cpu 50%",
-        "hexu config set swap 0"
+        "hexu config set swap 0",
+        "hexu config set directory-shadows '[{\"target\":\"~/.agents/skills\",\"readOnly\":true}]'"
       ]
     },
     {
@@ -3094,6 +3100,7 @@
             "cache-mount",
             "scratch-mount",
             "npm-mount",
+            "directory-shadows",
             "ugit",
             "worktrees-root",
             "workspace-sandbox",
@@ -3134,6 +3141,7 @@
             "cache-mount",
             "scratch-mount",
             "npm-mount",
+            "directory-shadows",
             "ugit",
             "worktrees-root",
             "workspace-sandbox",
@@ -3360,7 +3368,7 @@
     },
     {
       "name": "term wait",
-      "description": "Wait for a terminal command to finish and exit with its exit code.",
+      "description": "Wait for a terminal command to finish and exit with its exit code. Fails if none was recorded: killed, or not started by hexu term run on this host.",
       "effects": "read_only",
       "mutating": false,
       "args": [

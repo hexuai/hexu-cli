@@ -383,6 +383,7 @@ fn enabled(id: &str, base: &Path) -> bool {
                     .any(|rel| files::list(base.join(rel)).iter().any(|p| dir(p) && eligible(p)))
         }
         "parquet" | "paseo-parquet" => false,
+        "shared-board" => false,
         "sortie" => env::split_paths(&env::var_os("PATH").unwrap_or_default())
             .chain([
                 home().join(".local/bin"),
@@ -1010,6 +1011,7 @@ mod merge_tests {
             ("cleanup", "export const c = 2;"),
             ("manager", "export const m = 2;"),
             ("parquet", "export const p = 2;"),
+            ("shared-board", "export const board = 2;"),
             ("yolo", "export const y = 2;"),
         ] {
             let src = release_dir.join("plugins").join(id);
@@ -1075,7 +1077,7 @@ mod merge_tests {
 
         let out = sync(&paths, "v0.23.2-hexu-10").unwrap();
         assert_eq!(out["updated"], json!(["alias", "manager"]));
-        assert_eq!(out["seeded"], json!(["parquet"]));
+        assert_eq!(out["seeded"], json!(["parquet", "shared-board"]));
         assert_eq!(out["skipped_user"], json!(["cleanup"]));
         assert_eq!(out["skipped_removed"], json!(["yolo"]));
 
@@ -1085,6 +1087,7 @@ mod merge_tests {
         assert_eq!(saved["plugins"]["alias"]["enabled"], false);
         assert_eq!(saved["plugins"]["manager"]["enabled"], true);
         assert_eq!(saved["plugins"]["parquet"]["enabled"], false);
+        assert_eq!(saved["plugins"]["shared-board"]["enabled"], false);
         assert!(saved["plugins"].get("paseo-cleanup").is_some());
         assert!(!old_alias.exists());
         assert!(!old_manager.exists());
@@ -1106,7 +1109,7 @@ mod merge_tests {
         // Running sync again is completely idempotent.
         let out2 = sync(&paths, "v0.23.2-hexu-10").unwrap();
         assert_eq!(out2["changed"], false);
-        assert_eq!(out2["unchanged"], json!(["alias", "manager", "parquet"]));
+        assert_eq!(out2["unchanged"], json!(["alias", "manager", "parquet", "shared-board"]));
         assert_eq!(out2["skipped_user"], json!(["cleanup"]));
         assert_eq!(out2["skipped_removed"], json!(["yolo"]));
     }

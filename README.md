@@ -16,7 +16,7 @@ curl -fsSL https://hexu.ai/install.sh | sh
 
 ### Windows
 
-Download `hexu-installer-windows-x64.exe` from [Releases](https://github.com/maci0/hexu-cli/releases) and run it to install `hexu`, `hexu-ui`, and `hexu-server`.
+Download `hexu-installer-windows-x64.exe` from [`maci0/hexu` Releases](https://github.com/maci0/hexu/releases) and run it to install `hexu`, `hexu-ui`, and `hexu-server`.
 
 ### Run from source
 
@@ -34,7 +34,6 @@ gust cargo build --release --locked --bin hexu -j 64
 | Path | Role |
 | --- | --- |
 | `src/` | `hexu` portable Rust CLI (zero GUI dependencies) |
-| `installer/` | Standalone Windows GUI installer crate (`hexu-installer-windows-x64.exe`) |
 | `skills/` | First-class bundled hexu agent skills (`hexu`, `hexu-advisor`, `hexu-committee`, `hexu-handoff`, `hexu-help`, `hexu-plugin`) |
 | `install.sh` | POSIX installer script for Linux and macOS |
 | `PKGBUILD` | Arch Linux packaging recipe |
@@ -51,7 +50,7 @@ gust cargo build --release --locked --bin hexu -j 64
 
 ## Releases
 
-`hexu-v*` releases contain the CLI and Windows installer. The UI and Tokio server gateway publish on [independent release tracks](docs/architecture.md#component-releases).
+`hexu-v*` releases contain the CLI. The Windows installer has its own `hexu-installer-v*` releases in `maci0/hexu`. The UI and Tokio server gateway publish on [independent release tracks](docs/architecture.md#component-releases).
 
 ## Documentation
 

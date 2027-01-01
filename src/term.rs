@@ -471,8 +471,9 @@ fn wait(
         let timeout = c.arg("timeout").parse::<f64>().ok();
         loop {
             if INTERRUPTED.load(Ordering::Relaxed) {
-                code = Some(130);
-                break;
+                // The terminal keeps running, so nothing about it is recorded.
+                c.note(format!("stopped waiting; {} is still running", display(info)));
+                return Ok(130);
             }
             let mut delay = Duration::from_millis(100);
             if let Some(limit) = timeout {
@@ -499,10 +500,7 @@ fn wait(
             match j.s("type") {
                 "terminal_stream_exit" if r["terminalId"] == id => {
                     if !r.s("error").is_empty() {
-                        return Err(error(
-                            "daemon",
-                            format!("terminal stream failed for {id}: {}", r.s("error")),
-                        ));
+                        return Err(stream_failed(id, r.s("error"), "wait"));
                     }
                     code = r["exitCode"].as_i64().map(|n| n as i32);
                     break;
@@ -520,23 +518,42 @@ fn wait(
             }
         }
     }
-    let code = code
-        .or_else(|| exit_code(p, &meta, if live { 250 } else { 150 }))
-        .unwrap_or(0);
+    let code = code.or_else(|| exit_code(p, &meta, if live { 250 } else { 150 }));
     if !meta.is_object() {
         meta = metadata(info)
     }
-    meta["status"] = json!("exited");
+    let killed = meta["status"] == "killed";
+    if !killed {
+        meta["status"] = json!("exited");
+    }
     meta["exitCode"] = json!(code);
     if live || meta["finishedAt"].is_null() {
         meta["finishedAt"] = json!(now())
     }
     update(p, id, meta);
+    let Some(code) = code else {
+        // Reporting 0 here would tell scripts the command succeeded.
+        return Err(error(
+            "daemon",
+            if killed {
+                format!("{} was killed, so it has no exit code", display(info))
+            } else {
+                format!("{} ended, but its exit code is unknown", display(info))
+            },
+        )
+        .hint("exit codes are recorded for commands that hexu term run starts on this host"));
+    };
     c.emit(
         json!({"id":id,"label":info["label"],"status":"exited","exit_code":code}),
         format!("{} exited with code {code}", display(info)),
     )?;
     Ok(code)
+}
+/// The daemon stopped sending a terminal's output. Its process may still be running.
+fn stream_failed(id: &str, cause: &str, action: &str) -> Error {
+    error("daemon", format!("terminal stream failed for {id}: {cause}")).hint(format!(
+        "the terminal may still be running; retry with: hexu term {action} {id}"
+    ))
 }
 fn metadata(j: &Json) -> Json {
     json!({
@@ -620,7 +637,8 @@ fn attach(c: &Cli, p: &Paths, s: &mut Session, j: &Json, mut meta: Json) -> Resu
             }
         }
     });
-    let mut drive = || -> Result<Option<i32>> {
+    // `None` is a detach; `Some` is an exit, with its code if the daemon sent one.
+    let mut drive = || -> Result<Option<Option<i32>>> {
         let mut reconnect = false;
         c.note(format!("attached to {name} (detach with Ctrl-])"));
         loop {
@@ -663,7 +681,11 @@ fn attach(c: &Cli, p: &Paths, s: &mut Session, j: &Json, mut meta: Json) -> Resu
                         if m["type"] == "terminal_stream_exit"
                             && m["payload"]["terminalId"] == id =>
                     {
-                        return Ok(Some(m["payload"]["exitCode"].as_i64().unwrap_or(0) as i32));
+                        let cause = m["payload"].s("error");
+                        if !cause.is_empty() {
+                            return Err(stream_failed(id, cause, "attach"));
+                        }
+                        return Ok(Some(m["payload"]["exitCode"].as_i64().map(|n| n as i32)));
                     }
                     Ok(Frame::Binary(b)) if b.len() >= 2 && b[1] == slot => {
                         let mut out = io::stdout().lock();
@@ -702,12 +724,15 @@ fn attach(c: &Cli, p: &Paths, s: &mut Session, j: &Json, mut meta: Json) -> Resu
     let result = drive();
     meta["attachedPid"] = Json::Null;
     if let Ok(Some(code)) = result {
-        let code = exit_code(p, &meta, 250).unwrap_or(code);
+        let code = exit_code(p, &meta, 250).or(code);
         meta["exitCode"] = json!(code);
         meta["finishedAt"] = json!(now());
         meta["status"] = json!("exited");
         update(p, id, meta);
-        return Ok(code);
+        if code.is_none() {
+            c.note(format!("\r\n{name} ended; its exit code is unknown"));
+        }
+        return Ok(code.unwrap_or(0));
     }
     meta["detachedAt"] = json!(now());
     update(p, id, meta);

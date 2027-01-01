@@ -89,7 +89,7 @@ fn schema_help_and_aliases() {
     assert_eq!(f.run(&["version"]).stdout, version.as_bytes());
     expected["version"] = json!(version.trim());
     let commands = expected["commands"].as_array_mut().unwrap();
-    assert_eq!(commands.len(), 43);
+    assert_eq!(commands.len(), 44);
     assert_eq!(
         f.data(&["schema", "skills"])["commands"]
             .as_array()
@@ -332,7 +332,7 @@ fn invalid_daemon_subprocess_output_points_to_doctor() {
 fn config_round_trip_preserves_other_values() {
     let f = Fixture::new();
     let first = f.data(&["config"]);
-    assert_eq!(first["items"].as_array().unwrap().len(), 18);
+    assert_eq!(first["items"].as_array().unwrap().len(), 19);
     assert_eq!(first["path"], json!(f.path(".hexu").join("config.json")));
     for (k, v) in [
         ("memory", "2G"),
@@ -1709,3 +1709,118 @@ fn skills_install_and_update_from_git_repository() {
 
 #[path = "cli/repositories.rs"]
 mod repositories;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shadows_are_private_validated_arrays() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    f.put(".agents/skills/host", "host");
+    f.put("other dir/test", "test");
+    f.put("test home/test", "test");
+    f.put("run/test", "test");
+    f.put("run/paseo/socket", "test");
+    f.put(".cache/test", "test");
+    f.data(&["config", "set", "cache-mount", "tmpfs"]);
+    let rules = json!([
+        {"target":"~/.agents/skills","readOnly":true},
+        {"target":"~/.agents/skills","workspaceId":"wks_a","source":"~/other dir"},
+        {"target":"~/missing","enabled":false}
+    ]);
+    let set = |s: &str| f.data(&["config", "set", "directory-shadows", s]);
+    assert_eq!(set(&rules.to_string())["changed"], true);
+    assert_eq!(set(&rules.to_string())["changed"], false);
+    let config = f.path(".hexu/config.json");
+    assert_eq!(
+        fs::metadata(&config).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&read(&config)).unwrap()["directory-shadows"],
+        rules
+    );
+    for invalid in [
+        json!([{"target":"~/test home"}]),
+        json!([{"target":"~/run"}]),
+        json!([{"target":"~/run/paseo"}]),
+        json!([{"target":"~/.cache"}]),
+        json!([{"target":"~/.agents","source":"/etc"}]),
+        json!([{"target":"~/.agents","source":"~/missing"}]),
+        json!([{"target":"~/.agents","workspaceId":""}]),
+        json!([{"target":"~/.agents","readOnly":"yes"}]),
+        json!([{"target":"~/.agents","typo":true}]),
+        json!([{"target":"~/.agents"},{"target":"~/.agents/skills"}]),
+        json!([{"target":"~/.agents"},{"target":"~/.agents"}]),
+    ] {
+        f.fails(
+            &["config", "set", "directory-shadows", &invalid.to_string()],
+            2,
+            "usage",
+        );
+    }
+    assert_eq!(
+        f.data(&["config", "get", "directory-shadows"])["value"],
+        rules.to_string()
+    );
+    assert_eq!(
+        f.data(&["config", "unset", "directory-shadows"])["value"],
+        "[]"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bubblewrap_shadows_on_fake_daemon_start() {
+    let f = Fixture::new();
+    if !Command::new("bwrap")
+        .args(["--dev-bind", "/", "/", "--", "/bin/true"])
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return;
+    }
+    f.release(
+        r#"
+case "$2" in
+status) echo '{}';;
+start)
+    set -eu
+    test ! -e "$HOME/.agents/skills/host"
+    test ! -w "$HOME/.agents"
+    test -f "$HOME/custom dir/visible"
+    test ! -w "$HOME/custom dir"
+    test ! -f "$HOME/scratch/host"
+    touch "$HOME/scratch/local" "$HOME/redirect/shared"
+    echo "$PASEO_WORKSPACE_SHADOWS" > "$HOME/scoped"
+    echo '{"pid":999999981,"listen":"127.0.0.1:20888"}';;
+esac"#,
+    );
+    for file in [
+        ".agents/skills/host",
+        "custom dir/host",
+        "source/visible",
+        "scratch/host",
+        "redirect/host",
+        "offline/skills",
+    ] {
+        f.put(file, "ok");
+    }
+    f.data(&["config", "set", "sandbox", "none"]);
+    let rules = json!([
+        {"target":"~/.agents","readOnly":true},
+        {"target":"~/custom dir","source":"~/source","readOnly":true},
+        {"target":"~/scratch"},
+        {"target":"~/redirect","source":"~/source"},
+        {"target":"~/.agents","workspaceId":"wks_b","source":"~/offline"}
+    ]);
+    f.data(&["config", "set", "directory-shadows", &rules.to_string()]);
+    fs::remove_dir_all(f.path("offline")).unwrap();
+    f.data(&["start"]);
+    assert!(f.path(".agents/skills/host").exists());
+    assert!(!f.path("scratch/local").exists());
+    assert!(f.path("source/shared").exists());
+    let scoped: Value = serde_json::from_str(&read(f.path("scoped"))).unwrap();
+    assert_eq!(scoped.as_array().unwrap().len(), 1);
+    assert_eq!(scoped[0]["target"], json!(f.path(".agents")));
+    assert_eq!(scoped[0]["workspaceId"], "wks_b");
+}
