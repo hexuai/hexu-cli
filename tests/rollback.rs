@@ -617,6 +617,102 @@ fn a_missing_platform_build_does_not_downgrade_the_installed_gateway() {
 }
 
 #[test]
+fn desktop_version_survives_server_updates_when_its_release_lags() {
+    let (f, hub) = (Fixture::new(), GitHub::new());
+    let here = env!("CARGO_PKG_VERSION");
+    hub.publish(&format!("hexu-v{here}"), "");
+    let installed_ui = "hexu-ui-v3.0.0";
+    let older_ui = "hexu-ui-v2.0.0";
+    f.release("paseo-current", "hexu-server-v1.0.0", "good");
+    f.activate("paseo-current", None);
+    script(&f.opt("paseo-current/hexu-ui"), "echo original desktop");
+    fs::write(f.opt("paseo-current/.hexu-ui-tag"), installed_ui).unwrap();
+    let original = fs::read(f.opt("paseo-current/hexu-ui")).unwrap();
+    for (n, available_ui) in [(2, Some(older_ui)), (3, None)] {
+        let server = format!("hexu-server-v{n}.0.0");
+        hub.publish_daemon(&server);
+        bundle(&f, n);
+        let mut files = hub.files.lock().unwrap();
+        for (repo, tag, asset, bytes) in [
+            (
+                "hexu-server",
+                server.as_str(),
+                "hexu-server-linux-x64",
+                fs::read(f.path("bundle")).unwrap(),
+            ),
+            (
+                "hexu-ui",
+                older_ui,
+                "hexu-ui-linux-x64",
+                b"#!/bin/sh\necho older desktop\n".to_vec(),
+            ),
+        ] {
+            let path = format!("/hexuai/{repo}/releases/download/{tag}/{asset}");
+            files.insert(
+                format!("{path}.sha256"),
+                format!("{:x}  {asset}\n", Sha256::digest(&bytes)).into_bytes(),
+            );
+            files.insert(path, bytes);
+        }
+        let releases = available_ui.map_or_else(Vec::new, |tag| {
+            vec![json!({"tag_name": tag, "assets": [{"name": "hexu-ui-linux-x64"}]})]
+        });
+        files.insert(
+            "/repos/hexuai/hexu-ui/releases".into(),
+            json!(releases).to_string().into_bytes(),
+        );
+        drop(files);
+
+        let preview = f.check(&hub);
+        assert_eq!(preview["paseo_update_available"], true);
+        assert_eq!(preview["hexu_ui_update_available"], false);
+        let result = f.update(&hub, &["update", "--output", "text"]);
+        assert!(result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains(installed_ui),
+            "{result:?}"
+        );
+        let active = f.opt(&f.current());
+        assert_eq!(fs::read(active.join("hexu-ui")).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(active.join(".hexu-ui-tag")).unwrap().trim(),
+            installed_ui
+        );
+    }
+    assert!(
+        !hub.asked.lock().unwrap().iter().any(|path| path.ends_with("/hexu-ui-linux-x64"))
+    );
+}
+
+#[test]
+fn update_check_describes_an_existing_server_without_a_desktop() {
+    let (f, hub) = (Fixture::new(), GitHub::new());
+    hub.publish(&format!("hexu-v{}", env!("CARGO_PKG_VERSION")), "");
+    let server = "hexu-server-v1.0.0";
+    f.release("paseo-current", server, "good");
+    f.activate("paseo-current", None);
+    hub.publish_daemon(server);
+    let desktop = "hexu-ui-v2.0.0";
+    let mut files = hub.files.lock().unwrap();
+    files.insert(
+        "/repos/hexuai/hexu-ui/releases".into(),
+        json!([{"tag_name": desktop, "assets": [{"name": "hexu-ui-linux-x64"}]}])
+            .to_string()
+            .into_bytes(),
+    );
+    files.insert(
+        format!("/hexuai/hexu-ui/releases/download/{desktop}/hexu-ui-linux-x64.sha256"),
+        format!("{:x}  hexu-ui-linux-x64\n", Sha256::digest(b"test desktop")).into_bytes(),
+    );
+    drop(files);
+    let check = f.update(&hub, &["update", "--check", "--output", "text"]);
+    assert!(check.status.success(), "{check:?}");
+    let stdout = String::from_utf8_lossy(&check.stdout);
+    assert!(stdout.contains("hexu-ui: not installed"), "{stdout}");
+    assert!(stdout.contains("hexu update --only-ui"), "{stdout}");
+}
+
+#[test]
 fn a_daemon_or_hexu_ui_that_was_rolled_back_is_not_installed_again() {
     let (f, hub) = (Fixture::new(), GitHub::new());
     let here = env!("CARGO_PKG_VERSION");

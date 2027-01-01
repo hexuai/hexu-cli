@@ -413,12 +413,10 @@ pub fn carry_ui(from: &Path, to: &Path) -> Result {
     let staged = stage.path().join(name);
     fs::copy(&exe, &staged)?;
     files::replace(&staged, &to.join(name))?;
-    for file in [
-        ".hexu-ui-tag",
-        "hexu.desktop",
-        "hexu.png",
-        "hexu-ui-licenses.txt",
-    ] {
+    if let Some(tag) = files::tag(from.join(".hexu-ui-tag")).or_else(|| files::tag(from.join(".hexu-tag"))) {
+        private(&to.join(".hexu-ui-tag"), format!("{tag}\n"))?;
+    }
+    for file in ["hexu.desktop", "hexu.png", "hexu-ui-licenses.txt"] {
         if let Ok(data) = fs::read(from.join(file)) {
             private(&to.join(file), data)?
         }

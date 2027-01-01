@@ -1140,6 +1140,7 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
         (name, bin)
     };
     let mut ui = false;
+    let existing_ui = installed_ui(p);
     if let Some((a, _)) = spec.filter(|_| !cfg!(target_os = "macos")) {
         let dst = stage.join(a);
         if let Some(f) = local {
@@ -1149,20 +1150,22 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
                 ui = true
             }
         } else if let Some(ui_tag) = t.ui.as_deref() {
-            if let Some(source) = net.desktop(ui_tag, a)? {
+            if let Some(old) = existing_ui
+                .as_ref()
+                .and_then(|u| u.tag.as_deref())
+                .filter(|old| rank(old) > rank(ui_tag))
+            {
+                c.note(format!("kept hexu-ui {old}, which is newer than {ui_tag}"));
+            } else if let Some(source) = net.desktop(ui_tag, a)? {
                 asset(c, source.repo, &source.tag, a, &source.sum, &dst)?;
                 ui = true
-            } else if !cfg!(windows) {
+            } else if existing_ui.is_none() && !cfg!(windows) {
                 return Err(unpublished(a, ui_tag));
             } else {
-                warn(format!(
-                    "{a} is not published for {ui_tag}; installed hexu-server without hexu-ui",
-                ))
+                warn(unpublished(a, ui_tag).message);
             }
         } else {
-            warn(format!(
-                "{a} is not published yet; installed hexu-server without hexu-ui",
-            ))
+            warn(format!("{a} is not published yet"));
         }
     }
     c.note(format!("unpacking {name}"));
@@ -1198,13 +1201,15 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
             private(&files.join(".hexu-ui-tag"), format!("{ui_tag}\n"))?
         } else {
             fs::remove_file(target)?;
+            ui = false;
             warn(if cfg!(windows) {
                 "left out hexu-ui.exe, which did not start here"
             } else {
                 "left out hexu-ui, which does not run here: it needs glibc 2.28 or newer"
             })
         }
-    } else if (!include_ui || local.is_some() && install::ui_bin(&files).is_none())
+    }
+    if (!include_ui || install::ui_bin(&files).is_none())
         && let Some(prev) = p.release()
     {
         install::carry_ui(&prev, &files)?
@@ -1336,9 +1341,9 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
     let ui_change = t
         .ui
         .as_deref()
-        .zip(ui_sum)
+        .zip(ui_sum.as_deref())
         .is_some_and(|(ui_tag, sum)| match existing.as_ref() {
-            None => only.is_some() || !has,
+            None => only.is_some() || !cfg!(target_os = "macos") && (daemon_change || c.has("appimage")),
             Some(_) if previous.is_some_and(|s| rank(s) > rank(ui_tag)) => false,
             Some(u) => u
                 .digest(p)
@@ -1404,15 +1409,20 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
         lines.push(format!("hexu-server: {status}"));
     }
     if ui {
-        lines.push(format!(
-            "hexu-ui: {}",
-            match (previous, t.ui.as_deref()) {
-                (Some(old), Some(ui_tag)) => state(ui_change, old, ui_tag),
-                (Some(old), None) => format!("up to date ({old})"),
-                (None, Some(ui_tag)) if ui_change => format!("update available (-> {ui_tag})"),
-                (None, _) => "up to date".into(),
+        let installed = previous.unwrap_or("version unknown");
+        let status = match (existing.is_some(), t.ui.as_deref()) {
+            (false, Some(tag)) if ui_change => format!("installation available ({tag})"),
+            (false, Some(_)) if ui_sum.is_some() => {
+                "not installed. To install it, run hexu update --only-ui".into()
             }
-        ))
+            (false, _) => "not installed. No build found for this platform".into(),
+            (true, Some(tag)) if previous.is_some_and(|old| rank(old) > rank(tag)) => {
+                format!("keeping {installed}, which is newer than {tag}")
+            }
+            (true, Some(tag)) if ui_sum.is_some() => state(ui_change, installed, tag),
+            (true, _) => format!("installed ({installed}). No update found for this platform"),
+        };
+        lines.push(format!("hexu-ui: {status}"));
     }
     c.emit(report, lines.join("\n"))?;
     if any {
@@ -1545,9 +1555,11 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         hexu,
         ui: ui_tag,
     } = tags;
+    let desktop = ui.then(|| installed_ui(p)).flatten();
+    let installed_ui_tag = desktop.as_ref().and_then(|u| u.tag.as_deref());
     if installing {
         let path = p.release().unwrap_or_else(|| p.opt.join("current"));
-        let label = if let Some(ui_tag) = ui_tag.as_deref().filter(|u| *u != tag) {
+        let label = if let Some(ui_tag) = installed_ui_tag.filter(|u| *u != tag) {
             format!("{tag} (hexu-ui {ui_tag})")
         } else {
             tag.clone()
@@ -1555,7 +1567,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         c.emit(
             json!({
                 "tag": tag,
-                "hexu_ui_tag": (!c.has("file")).then(|| ui_tag.as_deref()).flatten(),
+                "hexu_ui_tag": (!c.has("file")).then_some(installed_ui_tag).flatten(),
                 "path": path,
                 "changed": changed,
             }),
@@ -1600,10 +1612,13 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         lines.push(line("hexu-server", paseo_changed, &tag))
     }
     if ui {
-        lines.push(ui_tag.as_deref().map_or_else(
-            || "hexu-ui: no release found".into(),
-            |t| line("hexu-ui", hexu_ui_changed, t),
-        ))
+        let status = match (desktop.is_some(), installed_ui_tag) {
+            (_, Some(tag)) if hexu_ui_changed => format!("updated to {tag}"),
+            (_, Some(tag)) => format!("installed ({tag})"),
+            (true, None) => "installed (version unknown)".into(),
+            (false, None) => "not installed".into(),
+        };
+        lines.push(format!("hexu-ui: {status}"));
     }
     if applied {
         lines.push("daemon handed over to the updated release".into())
