@@ -310,7 +310,7 @@
     },
     {
       "name": "pair",
-      "description": "Show the daemon pairing QR code and link. Anyone with the QR code or link can access the daemon. Choose either --home or --host. Use --relay only if you want to enable relay pairing.",
+      "description": "Print the relay pairing QR code and link. Keep both private. If relay is off, pass --relay to enable it. For direct connections, enter a reachable daemon WebSocket address in the client. Choose either --home or --host.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -327,7 +327,7 @@
         {
           "name": "--relay",
           "type": "boolean",
-          "description": "enable relay pairing without prompting"
+          "description": "save relay as enabled before generating the offer"
         }
       ],
       "errors": [

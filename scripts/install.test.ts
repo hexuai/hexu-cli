@@ -752,6 +752,7 @@ test("ends with headless or desktop next steps", async () => {
   linuxRelease();
   const headless = await install({ linux: true, existing: "none" });
   assert.match(headless.output, /Next steps:\n {2}hexu start/);
+  assert.match(headless.output, /^  hexu pair --relay +enable relay and show a QR code$/m);
   assert.doesNotMatch(headless.output, /Run hexu-ui/);
 
   const desktop = await install({ linux: true, existing: "none", env: { DISPLAY: ":0" } });

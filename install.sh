@@ -638,7 +638,7 @@ if [ -n "$daemon_missing" ]; then
 elif [ -n "$client" ]; then
   printf '  %s. Its setup starts the daemon and finds your coding tools.\n' "$client"
 else
-  printf '  hexu start    start the daemon on this computer\n'
-  printf '  hexu pair     connect to it from another device\n'
-  printf '  hexu doctor   check the installation\n'
+  printf '  hexu start          start the daemon on this computer\n'
+  printf '  hexu pair --relay   enable relay and show a QR code\n'
+  printf '  hexu doctor         check the installation\n'
 fi
