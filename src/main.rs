@@ -327,6 +327,9 @@ fn main() {
         })
         .collect();
     let parsed = cli.parse(argv);
+    if parsed.is_ok() {
+        crash::set_command(&cli.command);
+    }
     let code = match if let Some(n) = invalid {
         Err(usage(format!("argument {n} contains invalid Unicode")))
     } else {

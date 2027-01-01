@@ -1,7 +1,22 @@
-//! hexu-ui reads hexu-ui-*.json from its state directory. Keep the record and grouping
-//! key compatible with hexu-ui's CrashLog without storing command arguments or user data.
+//! hexu-ui reads hexu-ui-*.json from its state directory, and records with the same fields from
+//! ~/.hexu/crashes. Keep the record and grouping key compatible with hexu-ui's CrashLog without
+//! storing command arguments or user data.
 use super::*;
-use std::{backtrace::Backtrace, panic};
+use std::{backtrace::Backtrace, panic, sync::OnceLock};
+
+static COMMAND: OnceLock<String> = OnceLock::new();
+
+/// Notes the command for crash records. `name` is from the command list, not from the user.
+pub fn set_command(name: &str) {
+    let _ = COMMAND.set(name.to_owned());
+}
+
+/// The release that this build belongs to. Empty for other builds.
+fn tag() -> &'static str {
+    option_env!("GITHUB_REF_NAME")
+        .filter(|tag| tag.starts_with("hexu-v"))
+        .unwrap_or("")
+}
 
 fn directory(home: &Path) -> Option<PathBuf> {
     let dir = paseo_home::hexu_home(home).join("ui/crashes");
@@ -36,10 +51,11 @@ fn message(payload: &str) -> &'static str {
     "unexpected panic (message redacted)"
 }
 
+/// The path in the repository, or only the name of a file outside it.
 fn source(file: &str) -> String {
     let name = file.replace('\\', "/");
     if name.starts_with("src/") {
-        format!("src/hexu/{name}")
+        name
     } else {
         name.rsplit('/').next().unwrap_or_default().to_owned()
     }
@@ -62,7 +78,13 @@ fn frames(trace: &str) -> Vec<&str> {
 
 // hexu-ui uses FNV-1a over kind, file, normalized message and (without any
 // hexu_ui:: frames) line. The allowlisted messages contain no numbers or quotes.
+// Files were below src/hexu when the first records were written, and known crashes keep their key.
 fn id(file: &str, message: &str, line: u32) -> String {
+    let file = &if file.starts_with("src/") {
+        format!("src/hexu/{file}")
+    } else {
+        file.to_owned()
+    };
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in b"panic".iter().copied().chain(
         [file, message, &line.to_string()]
@@ -82,6 +104,7 @@ struct Report<'a> {
     trace: &'a str,
     main_thread: bool,
     uptime: u64,
+    command: &'a str,
 }
 impl Report<'_> {
     fn save(&self, dir: &Path, now: i64) -> Result {
@@ -113,12 +136,16 @@ impl Report<'_> {
         files::save(
             &path,
             &json!({
+                "component": "hexu-cli",
+                "process": "hexu",
+                "command": self.command,
+                "pid": process::id(),
                 "kind": "panic",
                 "message": message,
                 "location": format!("{file}:{}:{}",self.line,self.column),
                 "thread": if self.main_thread {"main"} else {"worker"},
                 "frames": frames(self.trace),
-                "version": VERSION, "revision": revision, "built": 0,
+                "version": VERSION, "tag": tag(), "revision": revision, "built": 0,
                 "system": format!("{} {}",env::consts::OS, env::consts::ARCH),
                 "gpu": "", "page": "hexu CLI", "uptime": self.uptime,
                 "ended": cfg!(panic="abort") || self.main_thread, "times": times, "count": count,
@@ -160,6 +187,7 @@ fn install_hook(dir: Option<PathBuf>) {
                 trace: &Backtrace::force_capture().to_string(),
                 main_thread: thread::current().name() == Some("main"),
                 uptime: started.elapsed().as_secs(),
+                command: COMMAND.get().map_or("", String::as_str),
             };
             let _ = report.save(dir, chrono::Utc::now().timestamp());
         }
@@ -175,6 +203,7 @@ mod tests {
         const TEST_DIR: &str = "HEXU_TEST_CRASH_HOOK_DIR";
         if let Some(dir) = env::var_os(TEST_DIR) {
             install_hook(Some(dir.into()));
+            set_command("plugin add");
             panic!("example-secret");
         }
         let dir = tempfile::tempdir().unwrap();
@@ -201,6 +230,14 @@ mod tests {
         assert!(!body.contains("example-secret"));
         let log: Json = serde_json::from_str(&body).unwrap();
         assert_eq!(log["page"], "hexu CLI");
+        assert_eq!(log["component"], "hexu-cli");
+        assert_eq!(log["command"], "plugin add");
+        assert_eq!(log["version"], VERSION);
+        assert!(
+            log["tag"]
+                .as_str()
+                .is_some_and(|tag| tag.is_empty() || tag.starts_with("hexu-v"))
+        );
         assert_eq!(log["kind"], "panic");
         assert_eq!(log["count"], 2);
         assert_eq!(log["times"].as_array().unwrap().len(), 2);
@@ -217,10 +254,7 @@ mod tests {
     #[test]
     fn records_need_a_known_home() {
         let d = tempfile::tempdir().unwrap();
-        assert_eq!(
-            directory(d.path()),
-            Some(d.path().join(".hexu/ui/crashes"))
-        );
+        assert_eq!(directory(d.path()), Some(d.path().join(".hexu/ui/crashes")));
         assert_eq!(directory(Path::new("")), None);
     }
 
@@ -236,6 +270,7 @@ mod tests {
             trace: "0: hexu::crash::install\n1: hexu::term::run\n   at /home/alice/file.rs\n2: std::panic",
             main_thread: true,
             uptime: 3,
+            command: "status",
         };
         report.save(&dir, 10).unwrap();
         report.payload = "assertion failed: https://me:password@example.org ghp_SECRET";
@@ -255,7 +290,10 @@ mod tests {
         let log: Json = serde_json::from_str(&raw).unwrap();
         assert_eq!(log["kind"], "panic");
         assert_eq!(log["message"], "hexu CLI: assertion failed");
-        assert_eq!(log["location"], "src/hexu/src/term.rs:42:5");
+        assert_eq!(log["location"], "src/term.rs:42:5");
+        assert_eq!(log["component"], "hexu-cli");
+        assert_eq!(log["process"], "hexu");
+        assert_eq!(log["command"], "status");
         assert_eq!(log["frames"], json!(["hexu::term::run"]));
         assert_eq!(log["count"], 2);
         assert_eq!(log["times"], json!([10, 13]));

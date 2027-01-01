@@ -46,6 +46,10 @@ The LaunchAgent sets `HOME` and a `PATH` with `~/.local/bin` and Homebrew, becau
 
 In 1.0 the Paseo backend still handles wire protocol, authentication, and pairing. The server's `Backend` trait gives the CLI and installer a stable service entry point as more backends are added. See the [server architecture](https://github.com/hexuai/hexu-server/blob/main/docs/architecture.md) for launcher, forwarding, and process ownership.
 
+## Crash records
+
+A panic of the CLI writes one JSON record per distinct crash to `~/.hexu/ui/crashes` (`$HEXU_HOME/ui/crashes`), with mode `0600`. hexu-ui shows it as a crash of the `hexu-cli` component. The record has the version, release tag, command name without arguments, source location, and the names of the CLI's own functions. Panic messages are reduced to a fixed list, so no argument or path gets into the record.
+
 ## Compile-time assets
 
 - `src/commands.json` is deflate-compressed by `build.rs` into `OUT_DIR/commands.json.deflate` for `hexu schema` and help output.
