@@ -764,10 +764,25 @@ fn plugin_output_distinguishes_configuration_from_activation() {
     assert!(!guidance.contains("restart"), "{guidance}");
 
     let settings = f.put("test home/plugin-settings/notes/display.json", r#"{"enabled":true}"#);
-    f.data(&["plugin", "remove", "notes"]);
+    #[cfg(unix)]
+    let original = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(&settings).unwrap().ino()
+    };
+    let removed = f.run(&["--output", "text", "plugin", "remove", "notes"]);
+    assert!(removed.status.success(), "{removed:?}");
+    let summary = String::from_utf8(removed.stdout).unwrap();
+    assert_eq!(summary.lines().next(), Some("removed notes"));
+    assert!(summary.contains("Saved settings stay in place."), "{summary}");
+    assert!(summary.contains("same plugin ID in this daemon home"), "{summary}");
     assert_eq!(read(&settings), r#"{"enabled":true}"#);
     f.data(&["plugin", "add", "./notes", "--enable"]);
     assert_eq!(read(&settings), r#"{"enabled":true}"#);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(fs::metadata(&settings).unwrap().ino(), original);
+    }
 }
 
 #[cfg(unix)]

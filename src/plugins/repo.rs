@@ -410,9 +410,13 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             c.note("if the daemon is running, restart it for this home to apply the change");
         }
     }
+    let mut summary = format!("{verb} {id}");
+    if remove {
+        summary.push_str("\nSaved settings stay in place. Reinstall with the same plugin ID in this daemon home to use them again.");
+    }
     c.emit(
         json!({"id":id,"path":path,"linked":linked,"enablePlugins":enable_plugins}),
-        format!("{verb} {id}"),
+        summary,
     )
 }
 
