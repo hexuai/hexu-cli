@@ -33,14 +33,14 @@ const latestByRepo = new Map<string, string>();
 const apiReleasesByRepo = new Map<string, ApiRelease[] | null>();
 let broken = "";
 let brokenStatus = 500;
-/** Paths that drop the connection this many more times. */
+/** Downloads that drop the connection this many more times. */
 const flaky = new Map<string, number>();
 
 const server = createServer((request, response) => {
   const path = request.url!;
   if (broken !== "" && path.includes(broken)) return response.writeHead(brokenStatus).end();
   const drops = flaky.get(path) ?? 0;
-  if (drops > 0) {
+  if (request.method === "GET" && drops > 0) {
     flaky.set(path, drops - 1);
     return request.socket.destroy();
   }
@@ -502,11 +502,11 @@ test("installs the daemon and fails if no release has hexu-ui", async () => {
   reset();
   releaseIn(CLI_REPO, "hexu-v1.0.0", { [HEXU]: hexu("hexu-v1.0.0") });
   releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [SERVER]: "daemon" });
-  const done = await install();
+  const done = await install({ existing: "none" });
   assert.equal(done.status, 1);
-  assert.match(done.output, /hexu\.app is not\n$/);
+  assert.match(done.output, /hexu\.app could not be installed\.\n$/);
   assert.equal(done.calls, "hexu-v1.0.0 install \n");
-  assert.equal(done.version, "old");
+  assert.equal(done.version, undefined);
 });
 
 test("keeps the old app if the new one is damaged or does not start", async () => {
@@ -725,7 +725,7 @@ test("does not claim a daemon when neither it nor the macOS app is installed", a
   broken = `${DMG}.sha256`;
   const done = await install({ existing: "none", env: { DAEMON_ERROR: `no release found for ${HOST}` } });
   assert.equal(done.status, 1, done.output);
-  assert.match(done.output, /The hexu command is installed, but hexu\.app is not/);
+  assert.match(done.output, /The hexu command is installed\.\nhexu\.app could not be installed\./);
 });
 
 /** A Linux CLI that records its calls, and a UI that answers `--version`. */
@@ -1035,14 +1035,19 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   assert.equal(updateDone.status, 0, updateDone.output);
   assert.equal(readFileSync(join(freshServer, "plugins", "sortie", "index.server.ts"), "utf8"), "sortie-v2\n");
 
-  // 4. Independent split-repo releases with API enabled and legacy hexud fallback.
+  // 4. A fresh install can use the legacy build. The installed gateway stays on the newer track.
   reset(true);
   releaseIn(CLI_REPO, "hexu-v1.0.0", { [`hexu-${realHost}`]: hexuBinary });
   releaseIn(CLI_REPO, "hexu-v1.0.1", { "hexu-windows-x64.exe": "other host" }, { makeLatest: false });
   releaseIn(CLI_REPO, "hexu-v2.0.0", { [`hexu-${realHost}`]: "draft" }, { makeLatest: false, draft: true });
   releaseIn(SERVER_REPO, "v0.23.2-hexu-1", { [`hexud-${realHost}`]: makeMockServer("v3", "hexud") });
   releaseIn(UI_REPO, "hexu-ui-v1.0.0", IS_MAC ? { [DMG]: image("1.0.0") } : { "hexu-ui-linux-x64": mockLinuxUi });
-  const split = await runRealInstallSh(existingHome);
+  const retained = await runRealInstallSh(existingHome);
+  assert.equal(retained.status, 0, retained.output);
+  const retainedTag = join(retained.prefix, "opt", "hexu", "current", ".hexu-tag");
+  assert.equal(readFileSync(retainedTag, "utf8").trim(), "hexu-server-v0.23.2-1");
+
+  const split = await runRealInstallSh(mkdtempSync(join(root, "real-split-")));
   assert.equal(split.status, 0, split.output);
   assert.match(split.output, /Downloading hexu-.* from hexu-v1\.0\.0/);
   const opt = join(split.prefix, "opt", "hexu");
