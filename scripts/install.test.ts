@@ -315,7 +315,8 @@ printf '%s\n' '${JSON.stringify({ version })}' > package.json
     await run("config", "set", "sandbox", "none");
     await run("start");
     await checkRunning(oldTag);
-    await run("stop");
+    // This fixture starts a Node supervisor whose executable is outside the installed release.
+    await run("stop", "--force");
 
     releaseIn(SERVER_REPO, newTag, { "hexu-server-linux-x64": bundle("90.0.2") });
     await run("update", "--only-daemon");
@@ -323,7 +324,7 @@ printf '%s\n' '${JSON.stringify({ version })}' > package.json
     await run("rollback");
     await run("start");
     await checkRunning(oldTag);
-    await run("stop");
+    await run("stop", "--force");
     assert.equal((await run("status")).daemon.status, "stopped");
     assert.equal(existsSync(join(home, "config", "systemd", "user", "hexu.service")), false);
     const serviceCalls = join(home, "systemctl.calls");
@@ -331,7 +332,7 @@ printf '%s\n' '${JSON.stringify({ version })}' > package.json
       assert.doesNotMatch(readFileSync(serviceCalls, "utf8"), /\b(enable|start|restart|stop)\b/);
     }
   } finally {
-    await run("stop").catch(() => {});
+    await run("stop", "--force").catch(() => {});
   }
 });
 
