@@ -1,5 +1,9 @@
 # Repository rules (`hexu-cli`)
 
+## Shipped LLM Prompts
+
+Every prompt, skill, system instruction, and tool/schema description shipped to an LLM MUST use the absolute fewest words possible without degrading meaning, accuracy, constraints, or edge-case safety.
+
 ## Tooling and safety
 
 - Build and test `--locked` (`gust cargo test --locked -j 64`). Test `installer/Cargo.toml` whenever touching `installer/` or `VERSION`.
