@@ -255,6 +255,11 @@ def check_install(hexu: str) -> None:
             older = run("update", "--only", "hexu-ui")
             assert older.returncode == 0 and json.loads(older.stdout)["hexu_ui_changed"] is False, older
             assert (opt / "current/hexu-ui.AppImage").read_bytes() == package_body
+            done = run("install", str(local))
+            assert done.returncode == 0, done
+            assert installed() == ("local", True)
+            assert (opt / "current/hexu-ui.AppImage").read_bytes() == package_body
+            assert (opt / "current/.hexu-ui-tag").read_text(encoding="utf-8") == "hexu-ui-v1.2.3-5\n"
         assert run("remove").returncode == 0
     server.shutdown()
 
