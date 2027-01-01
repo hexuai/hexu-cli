@@ -160,8 +160,8 @@ api_release_with() {
       return tag ~ /^(hexu-server-v|v)[0-9]/
     }
     function cmp_tag(a, b,   ta, tb, na, nb, ia, ib, i, lim, va, vb, an, bn) {
-      ta = (index(a, "hexu-ui-v") == 1 || index(a, "hexu-server-v") == 1) ? 1 : 0
-      tb = (index(b, "hexu-ui-v") == 1 || index(b, "hexu-server-v") == 1) ? 1 : 0
+      ta = (a ~ /^hexu-(v|ui-v|server-v)/) ? 1 : 0
+      tb = (b ~ /^hexu-(v|ui-v|server-v)/) ? 1 : 0
       if (ta != tb) return ta - tb
       na = split(a, ia, /[^0-9]+/)
       nb = split(b, ib, /[^0-9]+/)
@@ -281,12 +281,8 @@ package_source() {
 
 # Whether the release $2 in repo $1 has file $3 for track $4. Packages of hexu-ui can be in another repo.
 release_has() {
-  if [ "$4" = server ]; then
-    has_download "$1" "$2" "$3"
-    return
-  fi
   if [ "$4" != ui ]; then
-    has_file "$1" "$2" "$3"
+    has_download "$1" "$2" "$3"
     return
   fi
   rh_source="$(package_source "$2" "$3")" || exit 1
@@ -478,10 +474,22 @@ install_app() {
   printf 'Installed hexu %s in %s\n' "$app_tag" "$app"
 }
 
+installed_cli_tag() {
+  [ -x "$BIN_DIR/hexu" ] || return 1
+  current_version="$("$BIN_DIR/hexu" --version </dev/null 2>/dev/null)" || return 1
+  current_version="${current_version#hexu-v}"
+  case "$current_version" in *[!0-9.-]*) return 1 ;; esac
+  printf '%s\n' "$current_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$' || return 1
+  printf 'hexu-v%s\n' "$current_version"
+}
+
 cli_latest="$(latest_tag_for "$CLI_REPO")"
 asset="hexu-$host"
 hexu_tag="$(component_release_with "$CLI_REPO" "$cli_latest" "$asset" "hexu")"
-if [ -z "$hexu_tag" ]; then
+current_cli_tag="$(installed_cli_tag || true)"
+if [ -n "$current_cli_tag" ] && { [ -z "$hexu_tag" ] || tag_is_newer "$current_cli_tag" "$hexu_tag"; }; then
+  printf 'Keeping installed CLI %s in %s.\n' "$current_cli_tag" "$BIN_DIR"
+elif [ -z "$hexu_tag" ]; then
   if [ -z "$cli_latest" ]; then
     code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 20 --max-time 30 \
       "$github_base/$CLI_REPO/releases/latest" 2>/dev/null)" || code=000
@@ -493,12 +501,12 @@ if [ -z "$hexu_tag" ]; then
     printf 'No release has %s yet\n' "$asset" >&2
   fi
   exit 1
+else
+  fetch "$CLI_REPO" "$hexu_tag" "$asset"
+  mkdir -p "$BIN_DIR"
+  install -m 755 "$tmp_dir/$asset" "$new_hexu"
+  mv -f "$new_hexu" "$BIN_DIR/hexu"
 fi
-fetch "$CLI_REPO" "$hexu_tag" "$asset"
-
-mkdir -p "$BIN_DIR"
-install -m 755 "$tmp_dir/$asset" "$new_hexu"
-mv -f "$new_hexu" "$BIN_DIR/hexu"
 
 app_missing=""
 if [ "$os" = Darwin ] && ! install_app; then app_missing=1; fi
