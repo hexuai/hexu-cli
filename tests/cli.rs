@@ -662,6 +662,42 @@ impl Fixture {
         );
     }
 }
+#[test]
+fn commands_follow_the_installed_cli_and_honor_an_explicit_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let prefix = root.path().join("custom install");
+    let bin = prefix.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(prefix.join("opt/hexu")).unwrap();
+    let name = format!("hexu{}", std::env::consts::EXE_SUFFIX);
+    let program = bin.join(&name);
+    fs::copy(BIN, &program).unwrap();
+    let reported_prefix = |path: &Path, override_prefix: &Path| {
+        let output = Command::new(path)
+            .env("HOME", root.path())
+            .env("USERPROFILE", root.path())
+            .env("HEXU_PREFIX", override_prefix)
+            .env("HEXU_HOME", root.path().join("state"))
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.split_once("installation prefix: ").map(|(_, value)| value))
+            .map(PathBuf::from)
+            .expect("help should report the install prefix")
+    };
+    let empty = Path::new("");
+    assert_eq!(reported_prefix(&program, empty), prefix);
+    let override_prefix = root.path().join("override");
+    assert_eq!(reported_prefix(&program, &override_prefix), override_prefix);
+    let portable = root.path().join(name);
+    fs::copy(&program, &portable).unwrap();
+    assert_eq!(reported_prefix(&portable, empty), root.path().join(".local"));
+}
+
 #[cfg(unix)]
 #[test]
 fn pair_forwards_exact_arguments_and_exit_status() {

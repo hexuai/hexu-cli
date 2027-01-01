@@ -167,6 +167,13 @@ fn host() -> String {
         }
     )
 }
+fn prefix_of_installed_cli(executable: &Path) -> Option<PathBuf> {
+    let bin = executable.parent()?;
+    let prefix = bin.parent()?;
+    (bin.file_name()?.eq_ignore_ascii_case("bin") && prefix.join("opt/hexu").is_dir())
+        .then(|| prefix.to_owned())
+}
+
 struct Paths {
     prefix: PathBuf,
     opt: PathBuf,
@@ -177,7 +184,9 @@ impl Paths {
     fn new(arg: Option<&str>) -> Self {
         let prefix = resolve(
             env::var_os("HEXU_PREFIX")
+                .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
+                .or_else(|| env::current_exe().ok().as_deref().and_then(prefix_of_installed_cli))
                 .unwrap_or_else(|| home().join(".local")),
         );
         let layout = Layout::new(&home());
