@@ -112,7 +112,7 @@ fn mounts(cfg: &Json, p: &Paths) -> Result<Vec<String>> {
         if hidden(&p.home) || p.home.canonicalize().is_ok_and(|d| hidden(&d)) {
             return Err(error(
                 "unsupported",
-                format!("{name} needs a Paseo home outside {}", f.display()),
+                format!("{name} needs a daemon home outside {}", f.display()),
             ));
         }
         if !runtime.is_absolute()
@@ -127,7 +127,7 @@ fn mounts(cfg: &Json, p: &Paths) -> Result<Vec<String>> {
             return Err(error(
                 "unsupported",
                 format!(
-                    "{name} needs a short XDG_RUNTIME_DIR outside {} for Paseo IPC",
+                    "{name} needs a short XDG_RUNTIME_DIR outside {} for daemon IPC",
                     f.display()
                 ),
             ));
@@ -273,6 +273,7 @@ fn scope(l: &Limits, require: bool) -> Option<Vec<String>> {
             "--scope",
             "--quiet",
             "--collect",
+            // hexu-ui up to 1.1.17 looks for this exact text.
             "--description=Paseo daemon started by hexu",
         ]
         .map(String::from),

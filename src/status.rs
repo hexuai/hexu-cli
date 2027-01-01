@@ -1049,7 +1049,7 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
             let target = p.target(name);
             if target.as_ref() != Some(b) && !(name == "paseo" && target == Some(PathBuf::new())) {
                 issues.push(format!(
-                    "Paseo launcher missing, broken or points outside this release: {}",
+                    "hexud launcher missing, broken or points outside this release: {}",
                     p.link(name).display()
                 ))
             }
@@ -1073,6 +1073,7 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
         }
         observed
     } else {
+        // hexu-ui up to 1.1.17 looks for this exact text.
         issues.push("Paseo is not installed".into());
         None
     };

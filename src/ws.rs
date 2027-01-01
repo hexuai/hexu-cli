@@ -384,7 +384,7 @@ impl Session {
             error(
                 "unavailable",
                 format!(
-                    "cannot connect to Paseo daemon at {} ({source}): {msg}",
+                    "cannot connect to the daemon at {} ({source}): {msg}",
                     e.display
                 ),
             )

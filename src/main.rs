@@ -207,7 +207,7 @@ impl Paths {
     }
     fn required(&self) -> Result<PathBuf> {
         self.binary()
-            .ok_or_else(|| error("not_found", "Paseo is not installed").hint("run: hexu install"))
+            .ok_or_else(|| error("not_found", "hexu-server is not installed").hint("run: hexu install"))
     }
 }
 /// Makes `~/.hexu/server/paseo` and `~/.paseo` one folder, unless the command or `PASEO_HOME` names
@@ -290,7 +290,7 @@ fn run(c: &Cli) -> Result<i32> {
             }
             return child.status().map(|s| s.code().unwrap_or(1)).map_err(|e| {
                 if e.kind() == io::ErrorKind::NotFound {
-                    error("not_found", "Paseo is not installed").hint("run: hexu install")
+                    error("not_found", "hexu-server is not installed").hint("run: hexu install")
                 } else {
                     e.into()
                 }

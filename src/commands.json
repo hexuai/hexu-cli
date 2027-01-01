@@ -2,7 +2,7 @@
   "clispec": "0.2",
   "name": "hexu",
   "version": "",
-  "description": "Installs and runs hexud, hexu's background service. It is experimental and currently runs Paseo.",
+  "description": "Installs and runs hexud, hexu's background service. It is experimental.",
   "output": {
     "tty": "text",
     "piped": "json"
@@ -393,13 +393,13 @@
           "name": "tag",
           "type": "string",
           "nullable": true,
-          "description": "null when Paseo is not installed"
+          "description": "null when hexu-server is not installed"
         },
         {
           "name": "version",
           "type": "string",
           "nullable": true,
-          "description": "installed Paseo package version"
+          "description": "installed backend version"
         },
         {
           "name": "path",
@@ -1097,7 +1097,7 @@
     },
     {
       "name": "service",
-      "description": "Inspect or manage the Paseo user service. Status is the default action. On Linux, install --force backs up and replaces a local unit without drop-ins. Installation enables the replacement for future starts. Use hexu migrate --apply to migrate an existing service in place.",
+      "description": "Inspect or manage the hexud user service. Status is the default action. On Linux, install --force backs up and replaces a local unit without drop-ins. Installation enables the replacement for future starts. Use hexu migrate --apply to migrate an existing service in place.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -1575,7 +1575,7 @@
     },
     {
       "name": "releases",
-      "description": "List retained Paseo releases and the rollback target.",
+      "description": "List retained hexud releases and the rollback target.",
       "effects": "read_only",
       "mutating": false,
       "args": [],
@@ -1619,7 +1619,7 @@
     },
     {
       "name": "rollback",
-      "description": "Go back to a retained Paseo release, or with --only to an earlier hexu or hexu-ui. Defaults to the previous one. hexu update then leaves the newer one out unless --only names it. Run hexu restart to switch the daemon.",
+      "description": "Go back to a retained hexud release, or with --only to an earlier hexu or hexu-ui. Defaults to the previous one. hexu update then leaves the newer one out unless --only names it. Run hexu restart to switch the daemon.",
       "effects": "non_idempotent",
       "mutating": true,
       "args": [
@@ -1690,7 +1690,7 @@
     },
     {
       "name": "prune",
-      "description": "Delete old Paseo releases, as an update does. Keeps the active release, the last 3 before it (see --keep) and releases in use.",
+      "description": "Delete old hexud releases, as an update does. Keeps the active release, the last 3 before it (see --keep) and releases in use.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -2152,7 +2152,7 @@
       "aliases": [
         "plugin sync"
       ],
-      "description": "Seed or refresh bundled Paseo plugins for the selected home. Copies bundled plugins from the active release into <home>/plugins and registers newly seeded ones in config.json. Existing user-installed plugins and removed bundled plugins are left untouched.",
+      "description": "Seed or refresh bundled plugins for the selected home. Copies bundled plugins from the active release into <home>/plugins and registers newly seeded ones in config.json. Existing user-installed plugins and removed bundled plugins are left untouched.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -2974,7 +2974,7 @@
     },
     {
       "name": "ssh",
-      "description": "Connect to a remote Paseo daemon using ~/.ssh/config without manual relay pairing. Delegates transport to ssh so Host aliases, User, Port, IdentityFile, ProxyJump, and the SSH agent work automatically. Checks whether hexud is installed and running remotely (pass --bootstrap to install or start it), establishes a persistent local port forward, registers the endpoint in <PASEO_HOME>/hosts.json for hexu, and optionally opens hexu-ui. Pass --list to enumerate concrete Host aliases from ~/.ssh/config.",
+      "description": "Connect to a remote daemon using ~/.ssh/config without manual relay pairing. Delegates transport to ssh so Host aliases, User, Port, IdentityFile, ProxyJump, and the SSH agent work automatically. Checks whether hexud is installed and running remotely (pass --bootstrap to install or start it), establishes a persistent local port forward, registers the endpoint in <PASEO_HOME>/hosts.json for hexu, and optionally opens hexu-ui. Pass --list to enumerate concrete Host aliases from ~/.ssh/config.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -4428,7 +4428,7 @@
       "kind": "not_found",
       "exit_code": 3,
       "retryable": false,
-      "description": "Paseo is not installed, or a file, release, plugin, skill, terminal or remote daemon does not exist."
+      "description": "hexu-server is not installed, or a file, release, plugin, skill, terminal or remote daemon does not exist."
     },
     {
       "kind": "conflict",

@@ -311,7 +311,7 @@ impl Plan {
                     &path,
                     &format!("line {}", i + 1),
                     format!("Check {}:{}", path.display(), i + 1),
-                    "This reference can override the selected Paseo installation.",
+                    "This reference can override the selected installation.",
                     "",
                 )
             }
@@ -323,7 +323,7 @@ impl Plan {
                 none,
                 "PATH",
                 "git is missing",
-                "Paseo requires Git.",
+                "The daemon requires Git.",
                 "Install git",
             )
         }
@@ -577,7 +577,7 @@ impl Plan {
                         "warning",
                         &path,
                         "proc",
-                        format!("Possible orphan Paseo daemon PID {id}"),
+                        format!("Possible orphan daemon PID {id}"),
                         "Check its home before stopping it.",
                         "",
                     )
@@ -632,7 +632,7 @@ impl Plan {
                     dir,
                     "paseo-home",
                     format!("{} is readable/writable by group or others (mode 0{:o})",dir.display(),m.mode()&0o777),
-                    "Paseo stores credentials, tokens, and session history under PASEO_HOME and expects mode 0700.",
+                    "The daemon stores credentials, tokens, and session history under PASEO_HOME and expects mode 0700.",
                     "",
                 );
                 if writable(dir) {
