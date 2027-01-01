@@ -42,7 +42,7 @@ flowchart LR
 | macOS | LaunchAgent `ai.hexu.service` | `$HEXU_PREFIX/opt/hexu/current/hexu-server` |
 | Windows | scheduled task `hexu` | `hexu.exe start` |
 
-The LaunchAgent sets `HOME` and a `PATH` with `~/.local/bin` and Homebrew, because launchd provides neither folder. `hexu migrate --fix` updates units and agents of earlier versions, which name `bin/hexud`.
+The LaunchAgent sets `HOME` and a `PATH` with `~/.local/bin` and Homebrew, because launchd provides neither folder. Like the systemd unit, it starts the daemon again after a failure, but not after `hexu stop`. `hexu migrate --fix` updates units and agents of earlier versions, which name `bin/hexud`.
 
 In 1.0 the Paseo backend still handles wire protocol, authentication, and pairing. The server's `Backend` trait gives the CLI and installer a stable service entry point as more backends are added. See the [server architecture](https://github.com/hexuai/hexu-server/blob/main/docs/architecture.md) for launcher, forwarding, and process ownership.
 
