@@ -1069,7 +1069,13 @@
                 "name": "fix",
                 "type": "string",
                 "nullable": true,
-                "description": "shell command that fixes it"
+                "description": "unscoped command that fixes it"
+              },
+              {
+                "name": "fix_command",
+                "type": "string",
+                "nullable": true,
+                "description": "copyable command targeting the inspected CLI, install prefix and daemon home"
               },
               {
                 "name": "action",

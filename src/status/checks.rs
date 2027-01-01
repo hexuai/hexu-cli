@@ -61,12 +61,13 @@ impl Finding {
         .any(|start| issue.starts_with(start));
         Self::new(if broken { ERROR } else { WARNING }, "daemon", issue)
     }
-    pub fn json(&self) -> Json {
+    pub fn json(&self, fix_command: Option<&str>) -> Json {
         json!({
             "id": self.id,
             "severity": self.severity,
             "message": self.message,
             "fix": self.fix,
+            "fix_command": fix_command,
             "action": self.action,
         })
     }

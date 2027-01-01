@@ -554,8 +554,44 @@ fn doctor_reports_relay_hosts_helpers_and_crashes() {
     let text = f.cmd(&["doctor", "-otext"]).output().unwrap();
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(text.contains("\nerror: The relay host \"Studio\""), "{text}");
-    assert!(text.contains("\n  fix: hexu install"), "{text}");
+    let fix = find("install.missing")["fix_command"].as_str().unwrap();
+    assert!(text.contains(&format!("\n  fix: {fix}")), "{text}");
 }
+#[cfg(unix)]
+#[test]
+fn a_doctor_repair_targets_the_inspected_cli_prefix_and_home() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let executable = f.path("inspected CLI");
+    fs::copy(BIN, &executable).unwrap();
+    let prefix = f.path("another prefix's bin $");
+    let selected = f.path("another daemon's home $");
+    let output = Command::new(&executable)
+        .args(["doctor", "--home", selected.to_str().unwrap(), "--json"])
+        .env("HOME", f.0.path())
+        .env("HEXU_PREFIX", &prefix)
+        .env("PASEO_HOME", f.path("unselected"))
+        .output().unwrap();
+    let report = data(output);
+    let missing = report["findings"].as_array().unwrap().iter()
+        .find(|finding| finding["id"] == "install.missing").unwrap();
+    assert_eq!(missing["fix"], "hexu install");
+    let command = missing["fix_command"].as_str().unwrap();
+
+    // Replace the inspected CLI in the temporary fixture with a recorder before running the repair.
+    fs::write(&executable, "#!/bin/sh\nprintf '%s\n' \"$HEXU_PREFIX\" \"$PASEO_HOME\" \"$*\"\n").unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = Command::new("sh")
+        .args(["-c", command])
+        .env("HEXU_PREFIX", f.path("different prefix"))
+        .env("PASEO_HOME", f.path("different home"))
+        .output().unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(String::from_utf8(ran.stdout).unwrap(),
+        format!("{}\n{}\ninstall\n", prefix.display(), selected.display()));
+}
+
 #[test]
 fn config_round_trip_preserves_other_values() {
     let f = Fixture::new();
