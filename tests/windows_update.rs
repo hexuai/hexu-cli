@@ -328,6 +328,11 @@ fn a_running_hexu_ui_and_daemon_are_updated_and_handed_over() {
     // Nothing holds the earlier release any more.
     a.data(&["stop", "--json"]);
     stop(window);
+    let retired = first.join(".hexu-ui.exe.0.old");
+    fs::copy(&ui, &retired).unwrap();
+    a.data(&["update", "--only", "hexu-ui", "--json"]);
+    assert!(!retired.exists());
+    assert_eq!(version(&ui), "hexu-ui-v1.3.0");
     let end = Instant::now() + Duration::from_secs(5);
     while fs::remove_dir_all(&first).is_err() {
         assert!(Instant::now() < end, "{} is in use", first.display());
