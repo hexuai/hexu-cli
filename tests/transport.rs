@@ -272,13 +272,13 @@ mod releases {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
         let server = thread::spawn(move || serve(l, 8, SCRIPT, &"a".repeat(64)));
-        let j = json_output(
-            isolated(&tmp)
-                .env("HEXU_GITHUB", url)
-                .args(["upgrade", "--check", "--appimage", "--json"])
-                .output()
-                .unwrap(),
-        );
+        let output = isolated(&tmp)
+            .env("HEXU_GITHUB", url)
+            .args(["upgrade", "--check", "--appimage", "--json"])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&output.stderr).contains("rerun without --check"));
+        let j = json_output(output);
         server.join().unwrap();
         assert_eq!(j["tag"], "hexu-server-v5.1.2-3");
         assert_eq!(j["hexu_tag"], TAG);

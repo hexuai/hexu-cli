@@ -1395,7 +1395,7 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
     }
     c.emit(report, lines.join("\n"))?;
     if any {
-        c.note("install available updates with: hexu update")
+        c.note("To install the selected updates, rerun without --check.")
     }
     Ok(())
 }
