@@ -1283,8 +1283,42 @@ chmod +x "$dir/hexud""#,
     );
     assert_eq!(f.data(&["prune", "--keep", "1"])["changed"], true);
     assert_eq!(f.data(&["releases"])["items"].as_array().unwrap().len(), 2);
+    let saved = f.put("test home/plugin-settings/demo/display.json", r#"{"keep":true}"#);
     assert_eq!(f.data(&["remove"])["changed"], true);
     assert_eq!(f.data(&["remove"])["changed"], false);
+    assert_eq!(read(&saved), r#"{"keep":true}"#);
+    assert_eq!(f.data(&["install", "bundle"])["changed"], true);
+    assert_eq!(read(&saved), r#"{"keep":true}"#);
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_conflicts_with_a_daemon_home_inside_the_release_directory() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    let release = f.release("exit 0");
+    let home = f.path("prefix/opt/hexu/custom home");
+    let settings = f.put(
+        "prefix/opt/hexu/custom home/plugin-settings/demo/settings.json",
+        "original",
+    );
+    let alias = f.path("linked home");
+    symlink(&home, &alias).unwrap();
+    fs::create_dir(f.path("prefix/bin")).unwrap();
+    let launcher = f.path("prefix/bin/hexu-server");
+    symlink(release.join("hexu-server"), &launcher).unwrap();
+
+    for selected in [home, alias] {
+        let output = f.cmd(&["uninstall", "--json"])
+            .env("PASEO_HOME", selected)
+            .output()
+            .unwrap();
+        let err = command_error(output, 4);
+        assert_eq!(err["kind"], "conflict");
+        assert!(err["message"].as_str().unwrap().contains("would delete saved data"));
+        assert_eq!(read(&settings), "original");
+        assert!(launcher.is_file());
+    }
 }
 #[cfg(target_os = "linux")]
 #[test]

@@ -282,11 +282,12 @@
       "aliases": [
         "uninstall"
       ],
-      "description": "Delete the installed hexu-server and hexu-ui, and their links. hexu, its settings and the data in ~/.hexu and ~/.paseo stay. A running daemon keeps running; stop it first with: hexu stop",
+      "description": "Remove managed server and desktop releases and their launchers. The hexu command and daemon data stay in place. On macOS, hexu.app stays installed. Stop a running daemon with hexu stop first.",
       "effects": "idempotent",
       "mutating": true,
       "args": [],
       "errors": [
+        "conflict",
         "io",
         "locked",
         "usage",
