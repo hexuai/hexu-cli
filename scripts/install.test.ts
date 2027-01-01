@@ -401,6 +401,21 @@ for (const api of [true, false]) {
     assert.equal(done.version, "1.1.17");
     assert.equal(JSON.parse(done.record!).tag, "hexu-ui-v1.1.17");
   });
+
+  test(`keeps using the older macOS app when only the new checksum exists, ${how} the releases API`, async () => {
+    reset(api);
+    splitUi();
+    const tag = "hexu-packages-v1.1.18";
+    releaseIn(PACKAGES_REPO, tag, { "hexu-ui-linux-x64.AppImage": "appimage" }, { makeLatest: false });
+    const path = `${PACKAGES_REPO}/releases/download/${tag}/${DMG}`;
+    files.set(`${path}.sha256`, Buffer.from(`${"1".repeat(64)}  ${DMG}\n`));
+    apiReleasesByRepo.get(PACKAGES_REPO)?.[0].assets.push({ name: `${DMG}.sha256` });
+
+    const done = await install();
+    assert.equal(done.status, 0, done.output);
+    assert.equal(done.version, "1.1.17");
+    assert.equal(JSON.parse(done.record!).tag, "hexu-ui-v1.1.17");
+  });
 }
 
 test("finds the newer macOS app when only the list of packages is unavailable", async () => {

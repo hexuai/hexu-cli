@@ -248,6 +248,9 @@ mod releases {
                 String::new()
             } else if path == "/hexuai/hexu/releases/download/hexu-packages-v3.0.1/hexu-ui-linux-x64.AppImage.sha256" {
                 "f".repeat(64)
+            } else if path == "/hexuai/hexu/releases/download/hexu-packages-v3.0.1/hexu-ui-linux-x64.AppImage" {
+                assert!(line.starts_with("HEAD "), "{line}");
+                String::new()
             } else if path == "/hexuai/hexu-cli/releases/download/hexu-v900.1.2-3/hexu-linux-x64.sha256" {
                 format!("{checksum}  hexu-linux-x64\n")
             } else {
@@ -267,7 +270,7 @@ mod releases {
         let tmp = tempfile::tempdir().unwrap();
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
-        let server = thread::spawn(move || serve(l, 7, SCRIPT, &"a".repeat(64)));
+        let server = thread::spawn(move || serve(l, 8, SCRIPT, &"a".repeat(64)));
         let j = json_output(
             isolated(&tmp)
                 .env("HEXU_GITHUB", url)

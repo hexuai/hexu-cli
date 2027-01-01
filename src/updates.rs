@@ -162,9 +162,19 @@ impl Net {
         redirect: bool,
         download: bool,
     ) -> Result<ureq::http::Response<ureq::Body>> {
+        self.response(url, redirect, download, false)
+    }
+
+    fn response(
+        self,
+        url: &str,
+        redirect: bool,
+        download: bool,
+        only_headers: bool,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
         let mut attempt = 1;
         loop {
-            match self.request(url, redirect, download) {
+            match self.request(url, redirect, download, only_headers) {
                 // A deadline leaves no time to try again.
                 Err((_, true)) if self.deadline.is_none() && attempt < ATTEMPTS => {
                     thread::sleep(Duration::from_secs(attempt.into()));
@@ -180,6 +190,7 @@ impl Net {
         url: &str,
         redirect: bool,
         download: bool,
+        only_headers: bool,
     ) -> std::result::Result<ureq::http::Response<ureq::Body>, (Error, bool)> {
         let timeout = self.deadline.map_or(Duration::from_secs(30), |d| {
             d.saturating_duration_since(Instant::now())
@@ -212,8 +223,8 @@ impl Net {
             .timeout_per_read(Some(timeout))
             .build()
             .into();
-        let r = agent
-            .get(url)
+        let request = if only_headers { agent.head(url) } else { agent.get(url) };
+        let r = request
             .header("Connection", "close")
             .call()
             .map_err(|e| {
@@ -273,11 +284,21 @@ impl Net {
     }
     /// Where `asset` of the hexu-ui release `tag` is, if it is published.
     fn desktop(self, tag: &str, asset: &str) -> Result<Option<Source>> {
+        let checksum = |repo: &str, tag: &str| -> Result<Option<String>> {
+            if packaged(asset) {
+                match self.response(&url(repo, tag, asset), true, false, true) {
+                    Ok(_) => {}
+                    Err(e) if e.kind == "not_found" => return Ok(None),
+                    Err(e) => return Err(e),
+                }
+            }
+            self.optional(repo, tag, asset)
+        };
         if packaged(asset)
             && let Some(version) = tag.strip_prefix("hexu-ui-v")
         {
             let tag = format!("{PACKAGES_TAG}{version}");
-            if let Some(sum) = self.optional(PACKAGES_REPO, &tag, asset)? {
+            if let Some(sum) = checksum(PACKAGES_REPO, &tag)? {
                 return Ok(Some(Source {
                     repo: PACKAGES_REPO,
                     tag,
@@ -285,7 +306,7 @@ impl Net {
                 }));
             }
         }
-        Ok(self.optional(UI_REPO, tag, asset)?.map(|sum| Source {
+        Ok(checksum(UI_REPO, tag)?.map(|sum| Source {
             repo: UI_REPO,
             tag: tag.into(),
             sum,
@@ -375,8 +396,6 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
     };
     let server_list_missing = server_list.is_none();
     let server_list = server_list.unwrap_or_default();
-    // Without the list of packages, the packages in the list of hexu-ui can be outdated.
-    let ui_list = ui_list.filter(|_| packages.is_some());
     let mut desktop = ui.and_then(|asset| {
         select_ui(
             packages.as_deref().unwrap_or_default(),
@@ -385,12 +404,26 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
             channel,
         )
     });
-    if desktop.is_none() && ui.is_some() && ui_list.is_none() {
-        desktop = match net.latest(UI_REPO) {
-            Ok(tag) => Some(tag).filter(|s| s.starts_with("hexu-ui-v") || s.starts_with('v')),
-            Err(err) if !hexu && !daemon => return Err(err),
-            Err(_) => None,
-        };
+    if let Some(asset) = ui
+        && (ui_list.is_none() || packages.is_none())
+    {
+        // An unlisted package may match the latest UI release. Only replace a
+        // known release when that package actually exists.
+        match net.latest(UI_REPO) {
+            Ok(tag) if (tag.starts_with("hexu-ui-v") || tag.starts_with('v'))
+                && desktop.as_ref().is_none_or(|current| rank(&tag) > rank(current)) =>
+            {
+                match if packaged(asset) { net.desktop(&tag, asset).map(|source| source.is_some()) }
+                    else { Ok(true) }
+                {
+                    Ok(true) => desktop = Some(tag),
+                    Err(err) if desktop.is_none() && !hexu && !daemon => return Err(err),
+                    _ => {}
+                }
+            }
+            Err(err) if desktop.is_none() && !hexu && !daemon => return Err(err),
+            _ => {}
+        }
     }
     let cli = hexu.then(|| select(&cli_list, &hexu_asset(), "hexu", channel)).flatten();
     let server_from_list = daemon.then(|| select_server(&server_list, channel)).flatten();
@@ -1764,6 +1797,13 @@ mod tests {
         let (tag, source) = find(DMG);
         assert_eq!((tag.as_str(), source.repo), ("hexu-ui-v1.1.18", PACKAGES_REPO));
         stop(unlisted);
+
+        let old_package_tag = "hexu-packages-v1.1.17";
+        let orphan_sum = |tag| file(PACKAGES_REPO, tag, DMG).into_iter().next().unwrap();
+        let checksum_only = serve(vec![list(UI_REPO, &ui), orphan_sum(new), orphan_sum(old_package_tag)], false);
+        let (tag, source) = find(DMG);
+        assert_eq!((tag.as_str(), source.repo, source.tag.as_str()), (old, UI_REPO, old));
+        stop(checksum_only);
         unsafe { std::env::remove_var("HEXU_GITHUB") };
     }
 

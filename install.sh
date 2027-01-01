@@ -106,10 +106,11 @@ latest_tag_for() {
   printf '%s\n' "$tag"
 }
 
-# Whether release $2 in repo $1 has file $3. Ends the script if GitHub gives no clear answer.
-has_file() {
-  file_url="$github_base/$1/releases/download/$2/$3.sha256"
-  code="$(fetch_url -sSL -o /dev/null -w '%{http_code}' "$file_url")" || {
+# Tests a release URL and surfaces errors other than a missing file.
+probe_url() {
+  file_url="$1"
+  shift
+  code="$(fetch_url -sSL -o /dev/null -w '%{http_code}' "$@" "$file_url")" || {
     explain 000
     exit 1
   }
@@ -120,6 +121,15 @@ has_file() {
   printf '%s: HTTP %s\n' "$file_url" "$code" >&2
   explain "$code"
   exit 1
+}
+
+has_file() {
+  probe_url "$github_base/$1/releases/download/$2/$3.sha256"
+}
+
+# A package checksum can be published before the package itself.
+has_package() {
+  probe_url "$github_base/$1/releases/download/$2/$3" --head && has_file "$@"
 }
 
 # Prints the newest non-draft, non-prerelease tag in repo $1 containing asset $2 for track $3
@@ -260,13 +270,13 @@ package_source() {
   case "$1" in
     hexu-ui-v*)
       ps_tag="hexu-packages-v${1#hexu-ui-v}"
-      if has_file "$PACKAGES_REPO" "$ps_tag" "$2"; then
+      if has_package "$PACKAGES_REPO" "$ps_tag" "$2"; then
         printf '%s %s\n' "$PACKAGES_REPO" "$ps_tag"
         return
       fi
       ;;
   esac
-  if has_file "$UI_REPO" "$1" "$2"; then printf '%s %s\n' "$UI_REPO" "$1"; fi
+  if has_package "$UI_REPO" "$1" "$2"; then printf '%s %s\n' "$UI_REPO" "$1"; fi
 }
 
 # Whether the release $2 in repo $1 has file $3 for track $4. Packages of hexu-ui can be in another repo.
