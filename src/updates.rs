@@ -1160,7 +1160,9 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
                 "left out hexu-ui, which does not run here: it needs glibc 2.28 or newer"
             })
         }
-    } else if !include_ui && let Some(prev) = p.release() {
+    } else if (!include_ui || local.is_some() && install::ui_bin(&files).is_none())
+        && let Some(prev) = p.release()
+    {
         install::carry_ui(&prev, &files)?
     }
     let package = read(files.join("package.json"))
