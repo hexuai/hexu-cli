@@ -767,3 +767,142 @@ printf 'RUNNING=1\nPORT=6767\n'
         assert!(stderr.contains(&wanted), "{stderr}");
     }
 }
+
+fn seed_terminal_state(root: &TempDir, terminals: Value) -> std::path::PathBuf {
+    let home = root.path().join("daemon");
+    std::fs::create_dir(&home).unwrap();
+    let file = home.join("hexu-term-state.json");
+    std::fs::write(&file, json!({"version":1,"terminals":terminals}).to_string()).unwrap();
+    file
+}
+fn waiting_terminal(listener: TcpListener) -> Socket {
+    let mut ws = mutable_terminal(listener, json!([{"id":"t"}]));
+    for expected in ["subscribe_terminal_request", "subscribe_terminals_request"] {
+        assert_eq!(receive(&mut ws)["message"]["type"], expected);
+    }
+    ws
+}
+
+#[test]
+fn term_wait_does_not_report_success_without_an_exit_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    // The daemon's exit message names the terminal and carries no exit code.
+    let server = thread::spawn(move || {
+        let mut ws = waiting_terminal(l);
+        send(
+            &mut ws,
+            json!({"type":"terminal_stream_exit","payload":{"terminalId":"t"}}),
+        );
+        ws
+    });
+    let out = isolated(&tmp)
+        .args(["term", "wait", "t", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let e = error_output(out, 11);
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("exit code is unknown"),
+        "{e}"
+    );
+    assert!(e["hint"].as_str().unwrap().contains("hexu term run"));
+}
+
+#[test]
+fn term_wait_after_kill_does_not_report_success() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = seed_terminal_state(
+        &tmp,
+        json!({"t":{"id":"t","label":"build","status":"killed","exitCode":null}}),
+    );
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let server = thread::spawn(move || mutable_terminal(l, json!([])));
+    let out = isolated(&tmp)
+        .args(["term", "wait", "build", "--host", &url])
+        .output()
+        .unwrap();
+    server.join().unwrap();
+    let e = error_output(out, 11);
+    assert!(
+        e["message"].as_str().unwrap().contains("was killed"),
+        "{e}"
+    );
+    let state: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(state["terminals"]["t"]["status"], "killed");
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupting_term_wait_leaves_the_terminal_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = seed_terminal_state(
+        &tmp,
+        json!({"t":{"id":"t","status":"running","exitCode":null}}),
+    );
+    let before = std::fs::read(&file).unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let child = isolated(&tmp)
+        .args(["term", "wait", "t", "--host", &url])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The interrupt handler is in place before the client connects.
+    let _socket = waiting_terminal(l);
+    assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGINT) }, 0);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(130), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("still running"),
+        "{out:?}"
+    );
+    assert_eq!(std::fs::read(file).unwrap(), before);
+}
+
+#[test]
+fn term_attach_does_not_treat_a_failed_stream_as_an_exit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = seed_terminal_state(&tmp, json!({}));
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&l);
+    let mut child = isolated(&tmp)
+        .args(["term", "attach", "t", "--host", &url])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Closed input would detach, so it stays open until the command has ended.
+    let stdin = child.stdin.take();
+    let mut ws = mutable_terminal(l, json!([{"id":"t"}]));
+    let request = receive(&mut ws);
+    assert_eq!(request["message"]["type"], "subscribe_terminal_request");
+    send(
+        &mut ws,
+        json!({"type":"subscribe_terminal_response","payload":{
+            "requestId":request["message"]["requestId"],"terminalId":"t","slot":1
+        }}),
+    );
+    assert!(ws.read().unwrap().is_binary());
+    send(
+        &mut ws,
+        json!({"type":"terminal_stream_exit","payload":{"terminalId":"t","error":"replay overflow"}}),
+    );
+    let out = child.wait_with_output().unwrap();
+    drop(stdin);
+    assert_eq!(out.status.code(), Some(11), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("replay overflow"), "{stderr}");
+    assert!(stderr.contains("hexu term attach t"), "{stderr}");
+    let state: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(state["terminals"]["t"]["status"], "running");
+}
