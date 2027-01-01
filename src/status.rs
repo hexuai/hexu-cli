@@ -955,7 +955,9 @@ fn format_status(
         }
     }
     let bridge = paseo_home::bridge(&home());
-    let shared = if bridge.is_symlink() && paseo_home::linked(&home()) == p.home {
+    let shared = if paseo_home::is_link(&bridge)
+        && paseo_home::same_path(&paseo_home::linked(&home()), &p.home)
+    {
         format!(" {}", s.dim(&format!("(linked as {})", short_path(&bridge))))
     } else {
         String::new()
