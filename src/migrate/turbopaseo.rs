@@ -12,29 +12,61 @@ fn launches(p: &Paths, path: &Path) -> bool {
     fs::read_link(path).is_ok_and(|target| target.starts_with(&opt))
         || cfg!(windows) && read(path).is_some_and(|s| s.contains(&*opt.to_string_lossy()))
 }
+fn compatible_settings(path: &Path) -> Option<Vec<u8>> {
+    let bytes = fs::read(path).ok()?;
+    settings::parse_saved(path, &bytes).ok()?;
+    Some(bytes)
+}
+
+#[cfg(test)]
+#[test]
+fn invalid_legacy_settings_cannot_be_copied_into_the_active_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    for invalid in [r#"{"hosts":[]}"#, "{"] {
+        fs::write(&path, invalid).unwrap();
+        assert_eq!(compatible_settings(&path), None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+    }
+    fs::write(&path, "{}").unwrap();
+    assert_eq!(compatible_settings(&path).as_deref(), Some(b"{}".as_slice()));
+}
+
 impl Plan {
     /// Settings and plugin records, which the later steps read.
     pub(super) fn adopt_turbopaseo(&mut self, p: &Paths) {
         let old = config_root().join("turbopaseo/config.json");
         let new = settings::path();
         if old.is_file() && !new.exists() {
-            self.finding(
-                "home.turbopaseo_settings",
-                "warning",
-                &old,
-                "turbopaseo",
-                "TurboPaseo settings are not in use",
-                format!("hexu reads its settings from {}.", new.display()),
-                "",
-            );
-            self.fix(
-                "home.copy_turbopaseo_settings",
-                "copy_settings",
-                &new,
-                format!("Copy {} to {}", old.display(), new.display()),
-                false,
-                Fix::Copy(old),
-            )
+            if let Some(bytes) = compatible_settings(&old) {
+                self.finding(
+                    "home.turbopaseo_settings",
+                    "warning",
+                    &old,
+                    "turbopaseo",
+                    "TurboPaseo settings are not in use",
+                    format!("hexu reads its settings from {}.", new.display()),
+                    "",
+                );
+                self.fix(
+                    "home.copy_turbopaseo_settings",
+                    "copy_settings",
+                    &new,
+                    format!("Copy {} to {}", old.display(), new.display()),
+                    false,
+                    Fix::CopySettings(bytes),
+                )
+            } else {
+                self.finding(
+                    "home.incompatible_settings",
+                    "warning",
+                    &old,
+                    "hexu",
+                    "Legacy settings could not be imported",
+                    "Keep the original file for reference. Copy the settings you still need using hexu config.",
+                    "hexu config list",
+                );
+            }
         }
         if plugins::from_turbopaseo(&p.home) {
             let root = p.home.join("plugins");

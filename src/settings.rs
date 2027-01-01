@@ -197,10 +197,6 @@ fn normalize(k: &str, v: &str) -> Result<String> {
 }
 pub fn saved() -> Result<Json> {
     let p = path();
-    let bad = |s: &str| {
-        error("parse", format!("{}: {s}", p.display()))
-            .hint("correct the file or restore a backup, then run hexu config list")
-    };
     let raw = match fs::read(&p) {
         Ok(raw) => raw,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(json!({})),
@@ -209,7 +205,15 @@ pub fn saved() -> Result<Json> {
                 .hint("check who can read the file, then run hexu config list"));
         }
     };
-    let data: Json = serde_json::from_slice(&raw).map_err(|_| bad("not valid JSON"))?;
+    parse_saved(&p, &raw)
+}
+
+pub fn parse_saved(p: &Path, raw: &[u8]) -> Result<Json> {
+    let bad = |s: &str| {
+        error("parse", format!("{}: {s}", p.display()))
+            .hint("correct the file or restore a backup, then run hexu config list")
+    };
+    let data: Json = serde_json::from_slice(raw).map_err(|_| bad("not valid JSON"))?;
     for (k, v) in data.as_object().ok_or_else(|| bad("not an object"))? {
         let d = definition(k)
             .filter(|j| j["path"].is_null())
