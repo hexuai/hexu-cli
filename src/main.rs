@@ -18,6 +18,7 @@ mod skills;
 mod ssh;
 mod status;
 mod term;
+mod trust;
 mod updates;
 mod versions;
 mod ws;

@@ -111,28 +111,16 @@ fn select_server(list: &[Json], channel: Channel) -> Option<(&str, String)> {
         })
         .max_by_key(|(tag, _)| rank(tag))
 }
-/// The proxy of the environment for `addr`. None for this computer, and for SOCKS, which this build
-/// cannot use.
-fn proxy(addr: &str) -> Option<ureq::Proxy> {
-    let host = addr.split("://").nth(1).unwrap_or(addr);
-    if ["127.0.0.1", "localhost", "[::1]"]
-        .iter()
-        .any(|local| host.starts_with(local))
-    {
-        return None;
-    }
-    ureq::Proxy::try_from_env().filter(|p| {
-        matches!(
-            p.protocol(),
-            ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
-        )
-    })
-}
 /// How often a request or download is tried when the connection fails.
 const ATTEMPTS: u32 = 3;
+/// Whether the connection failed on a certificate that nothing here trusts.
+fn untrusted(e: &ureq::Error) -> bool {
+    e.to_string().contains("certificate")
+}
 /// Whether asking again can help. A refused or unknown address stays that way.
 fn transient(e: &ureq::Error) -> bool {
     match e {
+        e if untrusted(e) => false,
         ureq::Error::Timeout(_) => true,
         ureq::Error::Io(e) => e.kind() != io::ErrorKind::ConnectionRefused,
         _ => false,
@@ -175,9 +163,20 @@ impl Net {
         if timeout.is_zero() {
             return Err((timed(), false));
         }
+        let proxy = trust::proxy(url).map_err(|e| (e, false))?;
+        // The variable to name when the proxy is on the way.
+        let via = proxy
+            .as_ref()
+            .filter(|(_, p)| {
+                !url
+                    .parse::<ureq::http::Uri>()
+                    .is_ok_and(|u| p.is_no_proxy(&u))
+            })
+            .map(|(name, _)| *name);
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .user_agent("hexu")
-            .proxy(proxy(url))
+            .proxy(proxy.map(|(_, p)| p))
+            .tls_config(trust::tls())
             .max_redirects(if redirect { 10 } else { 0 })
             .max_redirects_will_error(false)
             .http_status_as_error(false)
@@ -194,13 +193,19 @@ impl Net {
             .call()
             .map_err(|e| {
                 let again = transient(&e);
+                let host = url.split('/').nth(2).unwrap_or(url);
+                let through = via.map_or(String::new(), |v| format!(" through the proxy in {v}"));
                 let e = match e {
                     ureq::Error::Timeout(_) => timed(),
-                    _ => error(
+                    e if untrusted(&e) => error(
                         "unavailable",
-                        format!("cannot reach {}", url.split('/').nth(2).unwrap_or(url)),
+                        format!("the certificate of {host}{through} is not trusted"),
                     )
-                    .hint("check the network or proxy and try again"),
+                    .hint(
+                        "behind a proxy that inspects TLS, add its root certificate to the system store or set SSL_CERT_FILE",
+                    ),
+                    _ => error("unavailable", format!("cannot reach {host}{through}"))
+                        .hint("check the network or proxy and try again"),
                 };
                 (e, again)
             })?;
@@ -241,19 +246,25 @@ impl Net {
             r => r.map(Some),
         }
     }
-    fn releases(self, repo: &str) -> Option<Vec<Json>> {
+    fn releases(self, repo: &str) -> Result<Vec<Json>> {
         let mut api = base();
         if api == "https://github.com" {
             api = "https://api.github.com".into()
         }
-        let mut response = self
-            .get(
-                &format!("{api}/repos/{repo}/releases?per_page=100"),
-                true,
-                false,
-            )
-            .ok()?;
-        serde_json::from_reader(response.body_mut().as_reader().take(32 * 1024 * 1024)).ok()
+        let mut response = self.get(
+            &format!("{api}/repos/{repo}/releases?per_page=100"),
+            true,
+            false,
+        )?;
+        serde_json::from_reader(response.body_mut().as_reader().take(32 * 1024 * 1024)).map_err(
+            |_| {
+                error(
+                    "unavailable",
+                    format!("could not read the releases of {repo}"),
+                )
+                .hint("try again later")
+            },
+        )
     }
     fn latest(self, repo: &str) -> Result<String> {
         let url = format!("{}/{repo}/releases/latest", base());
@@ -278,10 +289,10 @@ struct Tags {
 }
 fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: Channel) -> Result<Tags> {
     let (cli_list, server_list, server_latest, ui_list) = thread::scope(|s| {
-        let cli = s.spawn(|| hexu.then(|| net.releases(CLI_REPO)).flatten());
-        let srv = s.spawn(|| daemon.then(|| net.releases(SERVER_REPO)).flatten());
+        let cli = s.spawn(|| hexu.then(|| net.releases(CLI_REPO)));
+        let srv = s.spawn(|| daemon.then(|| net.releases(SERVER_REPO).ok()).flatten());
         let srv_latest = s.spawn(|| daemon.then(|| net.latest(SERVER_REPO)));
-        let ui_rel = s.spawn(|| ui.is_some().then(|| net.releases(UI_REPO)).flatten());
+        let ui_rel = s.spawn(|| ui.is_some().then(|| net.releases(UI_REPO).ok()).flatten());
         (
             cli.join().unwrap(),
             srv.join().unwrap(),
@@ -294,14 +305,17 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
         Some(Err(err)) => (None, Some(err)),
         None => (None, None),
     };
-    if hexu && cli_list.is_none() {
-        if !daemon {
-            return Err(error("unavailable", "could not check hexu releases")
-                .hint("check the network or GitHub API limit and try again"));
+    let cli_list = match cli_list {
+        Some(Err(e)) if !daemon => return Err(e),
+        Some(Err(e)) => {
+            warn(format!(
+                "could not check hexu releases, skipping CLI self-update: {}",
+                e.message
+            ));
+            vec![]
         }
-        warn("could not check hexu releases, skipping CLI self-update")
-    }
-    let cli_list = cli_list.unwrap_or_default();
+        list => list.and_then(Result::ok).unwrap_or_default(),
+    };
     let server_list_missing = server_list.is_none();
     let server_list = server_list.unwrap_or_default();
     let ui_latest = if ui.is_some() && ui_list.is_none() {
@@ -1527,17 +1541,6 @@ mod tests {
         download(&Cli::default(), &addr, "file", &sum, &dest).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"program");
         server.join().unwrap();
-    }
-
-    #[test]
-    fn downloads_from_this_computer_use_no_proxy() {
-        for addr in [
-            "http://127.0.0.1:9/a",
-            "http://localhost/a",
-            "http://[::1]:9/a",
-        ] {
-            assert!(proxy(addr).is_none(), "{addr}");
-        }
     }
 
     #[test]

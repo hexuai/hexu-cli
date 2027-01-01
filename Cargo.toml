@@ -13,12 +13,14 @@ ctrlc = { version = "3", features = ["termination"] }
 flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
 rand = "0.9"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tempfile = "3"
-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "gzip", "socks-proxy"] }
+webpki-root-certs = "1"
 
 [build-dependencies]
 flate2 = { version = "1.2", default-features = false, features = ["rust_backend"] }
@@ -36,3 +38,6 @@ opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "crypto"] }

@@ -252,12 +252,15 @@ pub fn health(j: &Json, timeout: Duration) -> (&'static str, Option<u64>, Option
         };
     };
     let start = Instant::now();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let mut config = ureq::Agent::config_builder()
         .proxy(None)
         .timeout_global(Some(timeout))
-        .http_status_as_error(false)
-        .build()
-        .into();
+        .http_status_as_error(false);
+    // Loading the certificates takes a moment that a plain address does not need.
+    if addr.starts_with("https://") {
+        config = config.tls_config(trust::tls());
+    }
+    let agent: ureq::Agent = config.build().into();
     let result = agent
         .get(&addr)
         .header("accept", "application/json")

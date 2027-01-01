@@ -29,6 +29,12 @@ gust cargo test --locked -j 64
 gust cargo build --release --locked --bin hexu -j 64
 ```
 
+## Networks
+
+Release checks and downloads trust the system's root certificates as well as Mozilla's. Behind a proxy that inspects TLS, add its root certificate to the system store or name it in `SSL_CERT_FILE`.
+
+They use the proxy in `HTTPS_PROXY` or `ALL_PROXY`: `http://`, `https://`, `socks5://`, or `socks5h://`, which lets the proxy resolve names. Hosts in `NO_PROXY` and this computer go direct. A `wss://` daemon connection trusts the same certificates and uses no proxy.
+
 ## Components
 
 | Path | Role |

@@ -299,7 +299,12 @@ fn open(e: &Endpoint) -> std::result::Result<Socket, String> {
     };
     let stream = connect().map_err(|e| e.to_string())?;
     stream.timeout(timeout).map_err(|e| e.to_string())?;
-    let (ws, _) = tungstenite::client_tls(e.uri.as_str(), stream).map_err(|e| e.to_string())?;
+    let connector = e
+        .uri
+        .starts_with("wss:")
+        .then(|| tungstenite::Connector::Rustls(trust::websocket()));
+    let (ws, _) = tungstenite::client_tls_with_config(e.uri.as_str(), stream, None, connector)
+        .map_err(|e| e.to_string())?;
     Ok(ws)
 }
 pub enum Frame {
