@@ -3,6 +3,7 @@ use super::*;
 fn ids(found: &[Finding]) -> Vec<(&str, &str)> {
     found.iter().map(|f| (f.severity, f.id)).collect()
 }
+#[cfg(unix)]
 fn paths(root: &Path) -> Paths {
     let prefix = root.join("prefix");
     Paths {
@@ -298,7 +299,7 @@ fn local_copies_of_bundled_plugins_are_flagged() {
         fs::create_dir_all(dir.join(name)).unwrap();
     }
     put(&dir.join("alias").join(plugins::MARK), "{}");
-    let local = temp.path().join("checkout/alias");
+    let local = temp.path().join("checkout").join("alias");
     fs::create_dir_all(&local).unwrap();
     let bundled = ["alias".to_owned(), "manager".to_owned()];
     let entry = |path: &Path| json!({"source": "directory", "path": path, "enabled": true});

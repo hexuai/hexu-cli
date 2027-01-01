@@ -1190,9 +1190,9 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
     } else {
         warning(exe.as_deref())
     };
-    for line in &notice {
+    if let Some(line) = notice {
         msg += "\n";
-        msg += line
+        msg += &line
     }
     for f in &findings {
         msg += &format!("\n{}: {}", f.severity, f.message);
