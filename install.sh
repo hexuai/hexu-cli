@@ -3,6 +3,8 @@ set -eu
 
 CLI_REPO="${HEXU_CLI_REPO:-${HEXU_REPO:-hexuai/hexu-cli}}"
 UI_REPO="${HEXU_UI_REPO:-${HEXU_REPO:-hexuai/hexu-ui}}"
+# Has the macOS app. Its release hexu-packages-v1.2.3 is made from hexu-ui-v1.2.3.
+PACKAGES_REPO="${HEXU_PACKAGES_REPO:-${HEXU_REPO:-hexuai/hexu}}"
 SERVER_REPO="${HEXU_SERVER_REPO:-${HEXU_REPO:-hexuai/hexu-server}}"
 PREFIX="${HEXU_PREFIX:-$HOME/.local}"
 BIN_DIR="$PREFIX/bin"
@@ -138,6 +140,7 @@ api_release_with() {
   awk -v target="$target_asset" -v track="$track" '
     function matches_track(tag) {
       if (track == "hexu") return tag ~ /^hexu-v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$/
+      if (track == "packages") return tag ~ /^hexu-packages-v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$/
       if (track == "ui") return tag ~ /^(hexu-ui-v|v)[0-9]/
       return tag ~ /^(hexu-server-v|v)[0-9]/
     }
@@ -246,6 +249,31 @@ tag_is_newer() {
   '
 }
 
+# Prints the repository and tag that have package $2 of the hexu-ui release $1, or nothing.
+# Releases of hexu-ui up to 1.1.17 have packages of their own.
+package_source() {
+  case "$1" in
+    hexu-ui-v*)
+      ps_tag="hexu-packages-v${1#hexu-ui-v}"
+      if has_file "$PACKAGES_REPO" "$ps_tag" "$2"; then
+        printf '%s %s\n' "$PACKAGES_REPO" "$ps_tag"
+        return
+      fi
+      ;;
+  esac
+  if has_file "$UI_REPO" "$1" "$2"; then printf '%s %s\n' "$UI_REPO" "$1"; fi
+}
+
+# Whether the release $2 in repo $1 has file $3 for track $4. Packages of hexu-ui can be in another repo.
+release_has() {
+  if [ "$4" != ui ]; then
+    has_file "$1" "$2" "$3"
+    return
+  fi
+  rh_source="$(package_source "$2" "$3")" || exit 1
+  [ -n "$rh_source" ]
+}
+
 # Prints the latest release in repo $1 (starting from latest tag $2) that has file $3 for track $4.
 # On macOS, assets can arrive later than Linux/Windows or never, so older releases are checked via Atom.
 release_with() {
@@ -253,7 +281,7 @@ release_with() {
   rw_latest="$2"
   rw_asset="$3"
   rw_track="$4"
-  if [ -n "$rw_latest" ] && has_file "$rw_repo" "$rw_latest" "$rw_asset"; then
+  if [ -n "$rw_latest" ] && release_has "$rw_repo" "$rw_latest" "$rw_asset" "$rw_track"; then
     printf '%s\n' "$rw_latest"
     return
   fi
@@ -275,7 +303,7 @@ release_with() {
       server:hexu-server-v*|server:v*) ;;
       *) continue ;;
     esac
-    if [ -n "$seen" ] && has_file "$rw_repo" "$tag" "$rw_asset"; then
+    if [ -n "$seen" ] && release_has "$rw_repo" "$tag" "$rw_asset" "$rw_track"; then
       printf '%s\n' "$tag"
       return
     fi
@@ -290,6 +318,25 @@ component_release_with() {
     return
   fi
   release_with "$1" "$2" "$3" "$4"
+}
+
+# Prints the newest hexu-ui release that has package $1, as a tag of hexu-ui.
+package_release_with() {
+  packages_tag="$(api_release_with "$PACKAGES_REPO" "$1" packages)"
+  own_tag="$(api_release_with "$UI_REPO" "$1" ui)"
+  found_tag=""
+  if [ -n "$packages_tag" ]; then
+    found_tag="hexu-ui-v${packages_tag#hexu-packages-v}"
+    if [ -n "$own_tag" ] && tag_is_newer "$own_tag" "$found_tag"; then found_tag="$own_tag"; fi
+  elif [ -s "$tmp_dir/releases.$(repo_cache_key "$PACKAGES_REPO").json" ]; then
+    found_tag="$own_tag"
+  fi
+  if [ -n "$found_tag" ] && release_has "$UI_REPO" "$found_tag" "$1" ui; then
+    printf '%s\n' "$found_tag"
+    return
+  fi
+  # Without the list of packages, own_tag can be outdated. Look from the latest hexu-ui on.
+  release_with "$UI_REPO" "$(latest_tag_for "$UI_REPO")" "$1" ui
 }
 
 # Downloads file $3 of release $2 from repo $1 into $tmp_dir and checks its SHA-256 sum.
@@ -314,13 +361,13 @@ fetch() {
 # Installs hexu.app into /Applications (or ~/Applications if not writable).
 install_app() {
   image=hexu-ui-macos.dmg
-  ui_latest="$(latest_tag_for "$UI_REPO")"
-  app_tag="$(component_release_with "$UI_REPO" "$ui_latest" "$image" "ui")" || return 1
+  app_tag="$(package_release_with "$image")" || return 1
   if [ -z "$app_tag" ]; then
     printf 'No release has hexu-ui for macOS yet. Run this script again later.\n' >&2
     return 1
   fi
-  fetch "$UI_REPO" "$app_tag" "$image" || return 1
+  app_source="$(package_source "$app_tag" "$image")" || return 1
+  fetch "${app_source% *}" "${app_source#* }" "$image" || return 1
 
   system_apps="${HEXU_SYSTEM_APPLICATIONS:-/Applications}"
   if [ -d "$HOME/Applications/hexu.app" ]; then

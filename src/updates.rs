@@ -3,6 +3,9 @@ use channel::Channel;
 use sha2::{Digest, Sha256};
 const CLI_REPO: &str = "hexuai/hexu-cli";
 const UI_REPO: &str = "hexuai/hexu-ui";
+/// Has the desktop packages. The release `hexu-packages-v1.2.3` is made from `hexu-ui-v1.2.3`.
+const PACKAGES_REPO: &str = "hexuai/hexu";
+const PACKAGES_TAG: &str = "hexu-packages-v";
 const SERVER_REPO: &str = "hexuai/hexu-server";
 pub fn sha(path: &Path) -> Result<String> {
     let mut h = Sha256::new();
@@ -36,15 +39,22 @@ fn ui_asset(image: bool) -> Option<(&'static str, &'static str)> {
         _ => None,
     }
 }
+/// Whether `asset` is a desktop package. Releases of hexu-ui up to 1.1.17 have them too.
+fn packaged(asset: &str) -> bool {
+    [".AppImage", ".dmg", ".flatpak"]
+        .iter()
+        .any(|ext| asset.ends_with(ext))
+}
 fn safe(s: &str) -> bool {
     !matches!(s, "" | "." | "..")
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 fn hexu_tag(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix("hexu-v") else {
-        return false;
-    };
+    s.strip_prefix("hexu-v").is_some_and(numbered)
+}
+/// Whether `rest` of a tag is `X.Y.Z` or `X.Y.Z-N`.
+fn numbered(rest: &str) -> bool {
     let (ver, suffix) = rest.split_once('-').map_or((rest, None), |(a, b)| (a, Some(b)));
     let mut parts = ver.split('.');
     let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
@@ -92,6 +102,21 @@ fn select<'a>(list: &'a [Json], asset: &str, track: &str, channel: Channel) -> O
                     _ => server_tag(s),
                 }
         })
+        .max_by_key(|s| rank(s))
+}
+/// The newest hexu-ui release with `asset`, as a tag of hexu-ui. That is the name that hexu-ui gives
+/// itself, also when it comes from a package.
+fn select_ui(packages: &[Json], list: &[Json], asset: &str, channel: Channel) -> Option<String> {
+    packages
+        .iter()
+        .filter(|j| {
+            channel.accepts(j)
+                && j.arr("assets").iter().any(|a| a["name"] == asset)
+        })
+        .filter_map(|j| j.s("tag_name").strip_prefix(PACKAGES_TAG))
+        .filter(|version| numbered(version))
+        .map(|version| format!("hexu-ui-v{version}"))
+        .chain(select(list, asset, "ui", channel).map(String::from))
         .max_by_key(|s| rank(s))
 }
 fn select_server(list: &[Json], channel: Channel) -> Option<(&str, String)> {
@@ -246,6 +271,26 @@ impl Net {
             r => r.map(Some),
         }
     }
+    /// Where `asset` of the hexu-ui release `tag` is, if it is published.
+    fn desktop(self, tag: &str, asset: &str) -> Result<Option<Source>> {
+        if packaged(asset)
+            && let Some(version) = tag.strip_prefix("hexu-ui-v")
+        {
+            let tag = format!("{PACKAGES_TAG}{version}");
+            if let Some(sum) = self.optional(PACKAGES_REPO, &tag, asset)? {
+                return Ok(Some(Source {
+                    repo: PACKAGES_REPO,
+                    tag,
+                    sum,
+                }));
+            }
+        }
+        Ok(self.optional(UI_REPO, tag, asset)?.map(|sum| Source {
+            repo: UI_REPO,
+            tag: tag.into(),
+            sum,
+        }))
+    }
     fn releases(self, repo: &str) -> Result<Vec<Json>> {
         let mut api = base();
         if api == "https://github.com" {
@@ -281,6 +326,13 @@ impl Net {
             })
     }
 }
+/// The release that has a file of hexu-ui, and the checksum of that file.
+#[derive(Debug, PartialEq)]
+struct Source {
+    repo: &'static str,
+    tag: String,
+    sum: String,
+}
 struct Tags {
     tag: String,
     daemon_asset: Option<String>,
@@ -288,16 +340,21 @@ struct Tags {
     ui: Option<String>,
 }
 fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: Channel) -> Result<Tags> {
-    let (cli_list, server_list, server_latest, ui_list) = thread::scope(|s| {
+    let (cli_list, server_list, server_latest, ui_list, packages) = thread::scope(|s| {
         let cli = s.spawn(|| hexu.then(|| net.releases(CLI_REPO)));
         let srv = s.spawn(|| daemon.then(|| net.releases(SERVER_REPO).ok()).flatten());
         let srv_latest = s.spawn(|| daemon.then(|| net.latest(SERVER_REPO)));
         let ui_rel = s.spawn(|| ui.is_some().then(|| net.releases(UI_REPO).ok()).flatten());
+        let packages = s.spawn(|| match ui {
+            Some(asset) if packaged(asset) => net.releases(PACKAGES_REPO).ok(),
+            _ => Some(vec![]),
+        });
         (
             cli.join().unwrap(),
             srv.join().unwrap(),
             srv_latest.join().unwrap(),
             ui_rel.join().unwrap(),
+            packages.join().unwrap(),
         )
     });
     let (server_latest, server_latest_err) = match server_latest {
@@ -318,16 +375,23 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
     };
     let server_list_missing = server_list.is_none();
     let server_list = server_list.unwrap_or_default();
-    let ui_latest = if ui.is_some() && ui_list.is_none() {
-        match net.latest(UI_REPO) {
-            Ok(tag) => Some(tag),
+    // Without the list of packages, the packages in the list of hexu-ui can be outdated.
+    let ui_list = ui_list.filter(|_| packages.is_some());
+    let mut desktop = ui.and_then(|asset| {
+        select_ui(
+            packages.as_deref().unwrap_or_default(),
+            ui_list.as_deref().unwrap_or_default(),
+            asset,
+            channel,
+        )
+    });
+    if desktop.is_none() && ui.is_some() && ui_list.is_none() {
+        desktop = match net.latest(UI_REPO) {
+            Ok(tag) => Some(tag).filter(|s| s.starts_with("hexu-ui-v") || s.starts_with('v')),
             Err(err) if !hexu && !daemon => return Err(err),
             Err(_) => None,
-        }
-    } else {
-        None
-    };
-    let ui_list = ui_list.unwrap_or_default();
+        };
+    }
     let cli = hexu.then(|| select(&cli_list, &hexu_asset(), "hexu", channel)).flatten();
     let server_from_list = daemon.then(|| select_server(&server_list, channel)).flatten();
     let server_from_latest = server_latest.as_deref().filter(|s| server_tag(s));
@@ -343,17 +407,12 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
         (None, Some(b)) => Some((b, None)),
         (None, None) => None,
     };
-    let desktop = ui.and_then(|a| select(&ui_list, a, "ui", channel)).or_else(|| {
-        ui_latest
-            .as_deref()
-            .filter(|s| s.starts_with("hexu-ui-v") || s.starts_with('v'))
-    });
     let (tag, daemon_asset) = if daemon {
         server
     } else if hexu {
         cli.map(|t| (t, None))
     } else {
-        desktop.map(|t| (t, None))
+        desktop.as_deref().map(|t| (t, None))
     }
     .ok_or_else(|| {
         if daemon {
@@ -388,7 +447,7 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
         tag: tag.into(),
         daemon_asset,
         hexu: cli.map(String::from),
-        ui: desktop.map(String::from),
+        ui: desktop,
     })
 }
 /// Downloads `addr` to `dest`, from the start again if the connection breaks or the file is damaged.
@@ -775,6 +834,9 @@ fn ui_helper(program: &Path, dir: Option<&Path>, image: bool) -> bool {
     };
     starts(&mut cmd) || image && starts(cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1"))
 }
+fn unpublished(asset: &str, tag: &str) -> Error {
+    error("not_found", format!("{asset} is not published for {tag} yet"))
+}
 fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Result<bool> {
     let (name, stored) = ui_asset(image).ok_or_else(|| {
         error(
@@ -789,18 +851,25 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
         c.note("install the macOS desktop client with: hexu update --only hexu-ui");
         return Ok(false);
     }
-    let net = Net { deadline: None };
-    let sum = if required {
-        net.checksum(UI_REPO, tag, name)?
-    } else if let Some(s) = net.optional(UI_REPO, tag, name)? {
-        s
-    } else {
-        warn(format!("{name} is not published for {tag} yet"));
+    if let Some(old) = ui
+        .as_ref()
+        .and_then(|u| u.tag.as_deref())
+        .filter(|old| rank(old) > rank(tag))
+    {
+        c.note(format!("kept hexu-ui {old}, which is newer than {tag}"));
+        return Ok(false);
+    }
+    let Some(source) = (Net { deadline: None }).desktop(tag, name)? else {
+        let missing = unpublished(name, tag);
+        if required {
+            return Err(missing);
+        }
+        warn(missing.message);
         return Ok(false);
     };
     #[cfg(target_os = "macos")]
     if name.ends_with(".dmg") {
-        return mac::update(c, p, tag, &sum, ui);
+        return mac::update(c, p, tag, &source, ui);
     }
     let external = ui.as_ref().is_some_and(|u| u.external) && !c.has("appimage");
     let path = if external {
@@ -812,7 +881,7 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
     };
     let dir = path.parent().unwrap();
     files::mkdir(dir)?;
-    if sha(&path).ok().as_ref() == Some(&sum) {
+    if sha(&path).ok().as_ref() == Some(&source.sum) {
         if !external {
             p.link_ui()?;
         }
@@ -820,7 +889,7 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
     }
     let stage = tempfile::tempdir_in(dir)?;
     let staged = stage.path().join(stored);
-    asset(c, UI_REPO, tag, name, &sum, &staged)?;
+    asset(c, source.repo, &source.tag, name, &source.sum, &staged)?;
     if !ui_helper(&staged, None, image) {
         let old = ui.as_ref().map(Ui::version);
         versions::skip(p, versions::UI, tag, old.as_deref(), "it did not start")?;
@@ -1036,13 +1105,11 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
                 ui = true
             }
         } else if let Some(ui_tag) = t.ui.as_deref() {
-            if let Some(sum) = if cfg!(windows) {
-                net.optional(UI_REPO, ui_tag, a)?
-            } else {
-                Some(net.checksum(UI_REPO, ui_tag, a)?)
-            } {
-                asset(c, UI_REPO, ui_tag, a, &sum, &dst)?;
+            if let Some(source) = net.desktop(ui_tag, a)? {
+                asset(c, source.repo, &source.tag, a, &source.sum, &dst)?;
                 ui = true
+            } else if !cfg!(windows) {
+                return Err(unpublished(a, ui_tag));
             } else {
                 warn(format!(
                     "{a} is not published for {ui_tag}; installed hexu-server without hexu-ui",
@@ -1207,7 +1274,9 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
             }
         });
         let b = s.spawn(|| match ui_asset(image).filter(|_| ui).zip(t.ui.as_deref()) {
-            Some(((name, _), ui_tag)) => net.optional(UI_REPO, ui_tag, name),
+            Some(((name, _), ui_tag)) => {
+                Ok(net.desktop(ui_tag, name)?.map(|source| source.sum))
+            }
             None => Ok(None),
         });
         let existing = ui.then(|| installed_ui(p)).flatten();
@@ -1503,6 +1572,8 @@ mod mac;
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Held by tests that set `HEXU_GITHUB`.
+    static GITHUB: std::sync::Mutex<()> = std::sync::Mutex::new(());
     #[cfg(unix)]
     #[test]
     fn recorded_macos_ui_path_must_be_an_absolute_app_bundle() {
@@ -1528,6 +1599,164 @@ mod tests {
         assert!(rank("hexu-v1.0.0-10") > rank("hexu-v1.0.0-2"));
         assert!(rank("hexu-server-v0.23.2-10") > rank("hexu-server-v0.23.2-2"));
         assert!(rank("hexu-server-v0.23.2-1") > rank("v0.23.2-hexu-99"));
+    }
+
+    fn published(tag: &str, assets: &[&str]) -> Json {
+        let assets: Vec<_> = assets.iter().map(|name| json!({"name": name})).collect();
+        json!({"tag_name": tag, "draft": false, "prerelease": false, "assets": assets})
+    }
+    const APPIMAGE: &str = "hexu-ui-linux-x64.AppImage";
+    const DMG: &str = "hexu-ui-macos.dmg";
+    const FLATPAK: &str = "hexu-ui-linux-x64.flatpak";
+    const RAW: &str = "hexu-ui-linux-x64";
+
+    #[test]
+    fn packages_and_programs_come_from_the_newest_release_that_has_them() {
+        let old = published("hexu-ui-v1.1.17", &[RAW, APPIMAGE, DMG, FLATPAK]);
+        let ui = [published("hexu-ui-v1.1.18", &[RAW]), old];
+        let installer = published("hexu-installer-v9.0.0", &[APPIMAGE, DMG, FLATPAK]);
+        let all = published("hexu-packages-v1.1.18", &[APPIMAGE, DMG, FLATPAK]);
+        let pick = |packages: &[Json], asset: &str| select_ui(packages, &ui, asset, Channel::Stable);
+        for asset in [APPIMAGE, DMG, FLATPAK] {
+            assert!(packaged(asset), "{asset}");
+            let packages = [installer.clone(), all.clone()];
+            assert_eq!(pick(&packages, asset).as_deref(), Some("hexu-ui-v1.1.18"), "{asset}");
+            let none = [installer.clone()];
+            assert_eq!(pick(&none, asset).as_deref(), Some("hexu-ui-v1.1.17"), "{asset}");
+            // An older package never goes before a newer one of hexu-ui.
+            let older = [published("hexu-packages-v1.1.16", &[asset])];
+            assert_eq!(pick(&older, asset).as_deref(), Some("hexu-ui-v1.1.17"), "{asset}");
+        }
+        assert!(!packaged(RAW) && !packaged("hexu-ui-windows-x64.exe"));
+        assert_eq!(pick(&[], RAW).as_deref(), Some("hexu-ui-v1.1.18"));
+        // The disk image is attached after the Linux packages.
+        let linux_only = [published("hexu-packages-v1.1.18", &[APPIMAGE, FLATPAK])];
+        assert_eq!(pick(&linux_only, DMG).as_deref(), Some("hexu-ui-v1.1.17"));
+        let revisions = ["hexu-packages-v1.1.18-2", "hexu-packages-v1.1.18-10", "hexu-packages-v2.0.0-rc1"]
+            .map(|tag| published(tag, &[DMG]));
+        assert_eq!(pick(&revisions, DMG).as_deref(), Some("hexu-ui-v1.1.18-10"));
+        let mut early = published("hexu-packages-v1.1.19", &[DMG]);
+        early["prerelease"] = json!(true);
+        let early = [early, all];
+        assert_eq!(pick(&early, DMG).as_deref(), Some("hexu-ui-v1.1.18"));
+        assert_eq!(
+            select_ui(&early, &ui, DMG, Channel::Nightly).as_deref(),
+            Some("hexu-ui-v1.1.19")
+        );
+    }
+
+    /// Answers like GitHub: `files` by path, the latest hexu-ui as a redirect, and 404 for the rest.
+    /// Ends after a request for `/stop`.
+    fn github(files: Vec<(String, String)>) -> (String, thread::JoinHandle<()>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let root = addr.clone();
+        let server = thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf).unwrap() {
+                        0 => break,
+                        n => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).into_owned();
+                let path = request.split_whitespace().nth(1).unwrap_or("");
+                if path == "/stop" {
+                    return;
+                }
+                let (status, body) = match files.iter().find(|(p, _)| p == path) {
+                    Some((_, body)) => ("200 OK".to_owned(), body.as_str()),
+                    None if path == format!("/{UI_REPO}/releases/latest") => (
+                        format!("302 Found\r\nLocation: {root}/{UI_REPO}/releases/tag/hexu-ui-v1.1.18"),
+                        "",
+                    ),
+                    None => ("404 Not Found".to_owned(), ""),
+                };
+                let length = body.len();
+                let reply =
+                    format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}");
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        (addr, server)
+    }
+
+    #[test]
+    fn packages_are_found_and_verified_across_the_split_repositories() {
+        let _github = GITHUB.lock().unwrap_or_else(|e| e.into_inner());
+        let list = |repo: &str, releases: &[Json]| {
+            (format!("/repos/{repo}/releases?per_page=100"), json!(releases).to_string())
+        };
+        let file = |repo: &str, tag: &str, name: &str| {
+            let body = format!("{name} of {tag}");
+            let sum = format!("{:x}", Sha256::digest(&body));
+            let path = format!("/{repo}/releases/download/{tag}/{name}");
+            [(format!("{path}.sha256"), format!("{sum}  {name}\n")), (path, body)]
+        };
+        let old = "hexu-ui-v1.1.17";
+        let new = "hexu-packages-v1.1.18";
+        let ui = [published("hexu-ui-v1.1.18", &[RAW]), published(old, &[RAW, APPIMAGE, DMG])];
+        let ui_files: Vec<_> = [APPIMAGE, DMG]
+            .iter()
+            .flat_map(|name| file(UI_REPO, old, name))
+            .chain(file(UI_REPO, "hexu-ui-v1.1.18", RAW))
+            .collect();
+        let package_files: Vec<_> = [APPIMAGE, DMG]
+            .iter()
+            .flat_map(|name| file(PACKAGES_REPO, new, name))
+            .collect();
+        let serve = |lists: Vec<(String, String)>, packages: bool| {
+            let mut files = [lists, ui_files.clone()].concat();
+            if packages {
+                files.extend(package_files.clone())
+            }
+            let (addr, server) = github(files);
+            unsafe { std::env::set_var("HEXU_GITHUB", &addr) };
+            (addr, server)
+        };
+        let stop = |(addr, server): (String, thread::JoinHandle<()>)| {
+            let mut stream = std::net::TcpStream::connect(addr.trim_start_matches("http://")).unwrap();
+            stream.write_all(b"GET /stop HTTP/1.1\r\n\r\n").unwrap();
+            server.join().unwrap();
+        };
+        let net = Net { deadline: None };
+        let find = |asset: &str| {
+            let tag = resolve_tags(net, false, false, Some(asset), Channel::Stable).unwrap().ui.unwrap();
+            let source = net.desktop(&tag, asset).unwrap().unwrap();
+            (tag, source)
+        };
+        let dir = tempfile::tempdir().unwrap();
+
+        let both = serve(vec![list(UI_REPO, &ui), list(PACKAGES_REPO, &[published(new, &[APPIMAGE, DMG])])], true);
+        for name in [APPIMAGE, DMG] {
+            let (tag, source) = find(name);
+            // The name that hexu-ui knows itself by.
+            assert_eq!(tag, "hexu-ui-v1.1.18");
+            assert_eq!((source.repo, source.tag.as_str()), (PACKAGES_REPO, new));
+            let dest = dir.path().join(name);
+            asset(&Cli::default(), source.repo, &source.tag, name, &source.sum, &dest).unwrap();
+            assert_eq!(fs::read_to_string(&dest).unwrap(), format!("{name} of {new}"));
+        }
+        let (tag, source) = find(RAW);
+        assert_eq!((tag.as_str(), source.repo), ("hexu-ui-v1.1.18", UI_REPO));
+        stop(both);
+
+        let none_yet = serve(vec![list(UI_REPO, &ui), list(PACKAGES_REPO, &[])], false);
+        for name in [APPIMAGE, DMG] {
+            let (tag, source) = find(name);
+            assert_eq!((tag.as_str(), source.repo, source.tag.as_str()), (old, UI_REPO, old));
+        }
+        stop(none_yet);
+
+        // The list of packages does not answer. The old package in the list of hexu-ui is no update.
+        let unlisted = serve(vec![list(UI_REPO, &ui)], true);
+        let (tag, source) = find(DMG);
+        assert_eq!((tag.as_str(), source.repo), ("hexu-ui-v1.1.18", PACKAGES_REPO));
+        stop(unlisted);
+        unsafe { std::env::remove_var("HEXU_GITHUB") };
     }
 
     #[test]
@@ -1596,7 +1825,7 @@ mod tests {
         let server_file = server_asset();
         let legacy_file = format!("hexud-{}{EXE}", host());
         let cli_file = hexu_asset();
-        let ui_file = ui_asset(false).map(|(a, _)| a).unwrap_or("hexu-ui-linux-x64");
+        let ui_file = "hexu-ui-linux-x64";
         let cli_body = json!([
             {"tag_name": "hexu-v1.1.7", "draft": false, "prerelease": false, "assets": [{"name": cli_file}]}
         ])
@@ -1646,6 +1875,7 @@ mod tests {
                 let _ = stream.write_all(resp.as_bytes());
             }
         });
+        let _github = GITHUB.lock().unwrap_or_else(|e| e.into_inner());
         unsafe { std::env::set_var("HEXU_GITHUB", format!("http://{addr}")) };
         let net = Net {
             deadline: Some(Instant::now() + Duration::from_secs(5)),
