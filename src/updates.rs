@@ -1,6 +1,8 @@
 use super::*;
 use sha2::{Digest, Sha256};
-const REPO: &str = "maci0/hexu";
+const CLI_REPO: &str = "maci0/hexu-cli";
+const UI_REPO: &str = "maci0/hexu-ui";
+const SERVER_REPO: &str = "maci0/hexu-server";
 pub fn sha(path: &Path) -> Result<String> {
     let mut h = Sha256::new();
     io::copy(&mut fs::File::open(path)?, &mut h)?;
@@ -12,14 +14,17 @@ fn base() -> String {
         .trim_end_matches('/')
         .to_owned()
 }
-fn url(tag: &str, asset: &str) -> String {
-    format!("{}/{REPO}/releases/download/{tag}/{asset}", base())
+fn url(repo: &str, tag: &str, asset: &str) -> String {
+    format!("{}/{repo}/releases/download/{tag}/{asset}", base())
 }
 fn hexu_asset() -> String {
     format!("hexu-{}{EXE}", host())
 }
-fn daemon_asset() -> String {
-    format!("hexud-{}{EXE}", host())
+fn server_asset() -> String {
+    format!("hexu-server-{}{EXE}", host())
+}
+fn daemon_asset_candidates() -> [String; 2] {
+    [server_asset(), format!("hexud-{}{EXE}", host())]
 }
 fn ui_asset(image: bool) -> Option<(&'static str, &'static str)> {
     match host().as_str() {
@@ -51,9 +56,12 @@ fn hexu_tag(s: &str) -> bool {
             !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
         })
 }
+fn server_tag(s: &str) -> bool {
+    s.starts_with("hexu-server-v") || s.starts_with('v')
+}
 fn rank(s: &str) -> (bool, Vec<u64>) {
     (
-        hexu_tag(s) || s.starts_with("hexu-ui-v"),
+        hexu_tag(s) || s.starts_with("hexu-ui-v") || s.starts_with("hexu-server-v"),
         s.split(|c: char| !c.is_ascii_digit())
             .filter_map(|n| n.parse().ok())
             .collect(),
@@ -81,10 +89,27 @@ fn select<'a>(list: &'a [Json], asset: &str, track: &str) -> Option<&'a str> {
                 && match track {
                     "hexu" => hexu_tag(s),
                     "ui" => s.starts_with('v') || s.starts_with("hexu-ui-v"),
-                    _ => s.starts_with('v'),
+                    _ => server_tag(s),
                 }
         })
         .max_by_key(|s| rank(s))
+}
+fn select_server<'a>(list: &'a [Json]) -> Option<(&'a str, String)> {
+    let candidates = daemon_asset_candidates();
+    list.iter()
+        .filter(|j| !j.yes("draft") && !j.yes("prerelease"))
+        .filter_map(|j| {
+            let tag = j.s("tag_name");
+            if !safe(tag) || !server_tag(tag) {
+                return None;
+            }
+            let assets = j.arr("assets");
+            let name = candidates
+                .iter()
+                .find(|cand| assets.iter().any(|a| a["name"] == cand.as_str()))?;
+            Some((tag, name.clone()))
+        })
+        .max_by_key(|(tag, _)| rank(tag))
 }
 #[derive(Clone, Copy)]
 struct Net {
@@ -137,8 +162,8 @@ impl Net {
             _ => Ok(r),
         }
     }
-    fn checksum(self, tag: &str, asset: &str) -> Result<String> {
-        let addr = url(tag, &format!("{asset}.sha256"));
+    fn checksum(self, repo: &str, tag: &str, asset: &str) -> Result<String> {
+        let addr = url(repo, tag, &format!("{asset}.sha256"));
         let mut response = self.get(&addr, true, false)?;
         let body = response.body_mut().read_to_string().map_err(|e| {
             if matches!(e, ureq::Error::Timeout(_)) {
@@ -153,28 +178,28 @@ impl Net {
         }
         Ok(sum.to_lowercase())
     }
-    fn optional(self, tag: &str, asset: &str) -> Result<Option<String>> {
-        match self.checksum(tag, asset) {
+    fn optional(self, repo: &str, tag: &str, asset: &str) -> Result<Option<String>> {
+        match self.checksum(repo, tag, asset) {
             Err(e) if e.kind == "not_found" => Ok(None),
             r => r.map(Some),
         }
     }
-    fn releases(self) -> Option<Vec<Json>> {
+    fn releases(self, repo: &str) -> Option<Vec<Json>> {
         let mut api = base();
         if api == "https://github.com" {
             api = "https://api.github.com".into()
         }
         let mut response = self
             .get(
-                &format!("{api}/repos/{REPO}/releases?per_page=100"),
+                &format!("{api}/repos/{repo}/releases?per_page=100"),
                 true,
                 false,
             )
             .ok()?;
         serde_json::from_reader(response.body_mut().as_reader().take(32 * 1024 * 1024)).ok()
     }
-    fn latest(self) -> Result<String> {
-        let url = format!("{}/{REPO}/releases/latest", base());
+    fn latest(self, repo: &str) -> Result<String> {
+        let url = format!("{}/{repo}/releases/latest", base());
         let r = self.get(&url, false, false)?;
         r.headers()
             .get("location")
@@ -192,61 +217,81 @@ impl Net {
 }
 struct Tags {
     tag: String,
+    daemon_asset: Option<String>,
     hexu: Option<String>,
-    ui: String,
+    ui: Option<String>,
 }
 fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>) -> Result<Tags> {
-    let (list, latest) = thread::scope(|s| {
-        let api = s.spawn(|| {
-            if hexu || daemon || ui.is_some() {
-                net.releases()
-            } else {
-                None
-            }
-        });
-        let latest = if daemon { Some(net.latest()) } else { None };
-        (api.join().unwrap(), latest)
+    let (cli_list, server_list, server_latest, ui_list) = thread::scope(|s| {
+        let cli = s.spawn(|| hexu.then(|| net.releases(CLI_REPO)).flatten());
+        let srv = s.spawn(|| daemon.then(|| net.releases(SERVER_REPO)).flatten());
+        let srv_latest = s.spawn(|| daemon.then(|| net.latest(SERVER_REPO)));
+        let ui_rel = s.spawn(|| ui.is_some().then(|| net.releases(UI_REPO)).flatten());
+        (
+            cli.join().unwrap(),
+            srv.join().unwrap(),
+            srv_latest.join().unwrap(),
+            ui_rel.join().unwrap(),
+        )
     });
-    let (latest, latest_err) = match latest {
+    let (server_latest, server_latest_err) = match server_latest {
         Some(Ok(tag)) => (Some(tag), None),
         Some(Err(err)) => (None, Some(err)),
         None => (None, None),
     };
-    if hexu && list.is_none() {
+    if hexu && cli_list.is_none() {
         if !daemon {
             return Err(error("unavailable", "could not check hexu releases"));
         }
         warn("could not check hexu releases, skipping CLI self-update")
     }
-    let fallback = if !hexu && !daemon && list.is_none() {
-        Some(net.latest()?)
+    let cli_list = cli_list.unwrap_or_default();
+    let server_list_missing = server_list.is_none();
+    let server_list = server_list.unwrap_or_default();
+    let ui_latest = if ui.is_some() && ui_list.is_none() {
+        match net.latest(UI_REPO) {
+            Ok(tag) => Some(tag),
+            Err(err) if !hexu && !daemon => return Err(err),
+            Err(_) => None,
+        }
     } else {
-        latest
+        None
     };
-    let list_missing = list.is_none();
-    let list = list.unwrap_or_default();
-    let cli = hexu.then(|| select(&list, &hexu_asset(), "hexu")).flatten();
-    let server = fallback
-        .as_deref()
-        .filter(|s| s.starts_with('v'))
-        .into_iter()
-        .chain(select(&list, &daemon_asset(), "daemon"))
-        .max_by_key(|s| rank(s));
-    let desktop = ui.and_then(|a| select(&list, a, "ui")).or(server);
-    let tag = if daemon {
+    let ui_list = ui_list.unwrap_or_default();
+    let cli = hexu.then(|| select(&cli_list, &hexu_asset(), "hexu")).flatten();
+    let server_from_list = daemon.then(|| select_server(&server_list)).flatten();
+    let server_from_latest = server_latest.as_deref().filter(|s| server_tag(s));
+    let server = match (server_from_list, server_from_latest) {
+        (Some((a, asset)), Some(b)) => {
+            if rank(b) > rank(a) {
+                Some((b, None))
+            } else {
+                Some((a, Some(asset)))
+            }
+        }
+        (Some((a, asset)), None) => Some((a, Some(asset))),
+        (None, Some(b)) => Some((b, None)),
+        (None, None) => None,
+    };
+    let desktop = ui.and_then(|a| select(&ui_list, a, "ui")).or_else(|| {
+        ui_latest
+            .as_deref()
+            .filter(|s| s.starts_with("hexu-ui-v") || s.starts_with('v'))
+    });
+    let (tag, daemon_asset) = if daemon {
         server
     } else if hexu {
-        cli
+        cli.map(|t| (t, None))
     } else {
-        desktop
+        desktop.map(|t| (t, None))
     }
     .ok_or_else(|| {
         if daemon {
-            if let Some(err) = latest_err {
+            if let Some(err) = server_latest_err {
                 return err;
             }
-            if list_missing
-                && let Some(other) = fallback.as_deref().filter(|s| !s.starts_with('v'))
+            if server_list_missing
+                && let Some(other) = server_latest.as_deref().filter(|s| !server_tag(s))
             {
                 return error(
                     "unavailable",
@@ -259,14 +304,21 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>) -> Result<
             "not_found",
             format!(
                 "no release found for {}",
-                if hexu && !daemon { hexu_asset() } else { host() }
+                if hexu && !daemon {
+                    hexu_asset()
+                } else if let Some(a) = ui.filter(|_| !daemon && !hexu) {
+                    a.to_owned()
+                } else {
+                    host()
+                }
             ),
         )
     })?;
     Ok(Tags {
         tag: tag.into(),
+        daemon_asset,
         hexu: cli.map(String::from),
-        ui: desktop.unwrap_or(tag).into(),
+        ui: desktop.map(String::from),
     })
 }
 fn download(c: &Cli, addr: &str, what: &str, expected: &str, dest: &Path) -> Result {
@@ -322,8 +374,14 @@ fn download(c: &Cli, addr: &str, what: &str, expected: &str, dest: &Path) -> Res
     files::mode(dest, 0o755)?;
     Ok(())
 }
-fn asset(c: &Cli, tag: &str, name: &str, sum: &str, dest: &Path) -> Result {
-    download(c, &url(tag, name), &format!("{name} from {tag}"), sum, dest)
+fn asset(c: &Cli, repo: &str, tag: &str, name: &str, sum: &str, dest: &Path) -> Result {
+    download(
+        c,
+        &url(repo, tag, name),
+        &format!("{name} from {tag}"),
+        sum,
+        dest,
+    )
 }
 pub struct Ui {
     pub path: PathBuf,
@@ -421,13 +479,13 @@ pub fn installed_ui(p: &Paths) -> Option<Ui> {
 /// work in its place.
 fn self_update(c: &Cli, p: &Paths, exe: &Path, tag: &str, net: Net) -> Result<bool> {
     let name = hexu_asset();
-    let sum = net.checksum(tag, &name)?;
+    let sum = net.checksum(CLI_REPO, tag, &name)?;
     if sum == sha(exe)? {
         return Ok(false);
     }
     let stage = tempfile::tempdir_in(exe.parent().unwrap())?;
     let staged = stage.path().join(exe.file_name().unwrap());
-    asset(c, tag, &name, &sum, &staged)?;
+    asset(c, CLI_REPO, tag, &name, &sum, &staged)?;
     if sha(&staged)? != sum {
         return Err(error("checksum", "checksum mismatch for hexu"));
     }
@@ -613,8 +671,8 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
     }
     let net = Net { deadline: None };
     let sum = if required {
-        net.checksum(tag, name)?
-    } else if let Some(s) = net.optional(tag, name)? {
+        net.checksum(UI_REPO, tag, name)?
+    } else if let Some(s) = net.optional(UI_REPO, tag, name)? {
         s
     } else {
         warn(format!("{name} is not published for {tag} yet"));
@@ -642,7 +700,7 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
     }
     let stage = tempfile::tempdir_in(dir)?;
     let staged = stage.path().join(stored);
-    asset(c, tag, name, &sum, &staged)?;
+    asset(c, UI_REPO, tag, name, &sum, &staged)?;
     if !ui_helper(&staged, None, image) {
         let old = ui.as_ref().map(Ui::version);
         versions::skip(p, versions::UI, tag, old.as_deref(), "it did not start")?;
@@ -777,18 +835,20 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
         transcribe(c, &dir);
         let server = p.link_paseo()?;
         let mut ui = false;
-        if let Some((_, stored)) = spec {
+        if let Some((_, stored)) = spec
+            && let Some(ui_tag) = t.ui.as_deref()
+        {
             if cfg!(target_os = "macos") {
-                ui = update_ui(c, p, &t.ui, image, false)?
+                ui = update_ui(c, p, ui_tag, image, false)?
             } else if c.has("appimage") && !dir.join(stored).exists()
                 || installed_ui(p).is_some_and(|u| {
                     u.external
                         || u.tag
                             .as_ref()
-                            .is_none_or(|old| old != &t.ui && rank(old) <= rank(&t.ui))
+                            .is_none_or(|old| old != ui_tag && rank(old) <= rank(ui_tag))
                 })
             {
-                ui = update_ui(c, p, &t.ui, image, true)?
+                ui = update_ui(c, p, ui_tag, image, true)?
             }
         }
         return Ok((server, p.link_ui()? || ui));
@@ -799,15 +859,34 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
         fs::remove_dir_all(&stage)?
     }
     fs::create_dir(&stage)?;
-    let name = daemon_asset();
-    let bin = stage.join(&name);
     let files = stage.join("files");
     let net = Net { deadline: None };
-    if let Some(file) = local {
-        local_copy(file, &bin)?
+    let (name, bin) = if let Some(file) = local {
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(server_asset);
+        let bin = stage.join(&name);
+        local_copy(file, &bin)?;
+        (name, bin)
+    } else if let Some(name) = t.daemon_asset.clone() {
+        let bin = stage.join(&name);
+        let sum = net.checksum(SERVER_REPO, &t.tag, &name)?;
+        asset(c, SERVER_REPO, &t.tag, &name, &sum, &bin)?;
+        (name, bin)
     } else {
-        asset(c, &t.tag, &name, &net.checksum(&t.tag, &name)?, &bin)?
-    }
+        let [primary, fallback] = daemon_asset_candidates();
+        let (name, sum) = if let Some(sum) = net.optional(SERVER_REPO, &t.tag, &primary)? {
+            (primary, sum)
+        } else {
+            let sum = net.checksum(SERVER_REPO, &t.tag, &fallback)?;
+            (fallback, sum)
+        };
+        let bin = stage.join(&name);
+        asset(c, SERVER_REPO, &t.tag, &name, &sum, &bin)?;
+        (name, bin)
+    };
     let mut ui = false;
     if let Some((a, _)) = spec.filter(|_| !cfg!(target_os = "macos")) {
         let dst = stage.join(a);
@@ -817,17 +896,22 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
                 local_copy(&src, &dst)?;
                 ui = true
             }
-        } else if let Some(sum) = if cfg!(windows) {
-            net.optional(&t.ui, a)?
-        } else {
-            Some(net.checksum(&t.ui, a)?)
-        } {
-            asset(c, &t.ui, a, &sum, &dst)?;
-            ui = true
+        } else if let Some(ui_tag) = t.ui.as_deref() {
+            if let Some(sum) = if cfg!(windows) {
+                net.optional(UI_REPO, ui_tag, a)?
+            } else {
+                Some(net.checksum(UI_REPO, ui_tag, a)?)
+            } {
+                asset(c, UI_REPO, ui_tag, a, &sum, &dst)?;
+                ui = true
+            } else {
+                warn(format!(
+                    "{a} is not published for {ui_tag}; installed hexud without hexu-ui",
+                ))
+            }
         } else {
             warn(format!(
-                "{a} is not published for {}; installed hexud without hexu-ui",
-                t.ui
+                "{a} is not published yet; installed hexud without hexu-ui",
             ))
         }
     }
@@ -860,7 +944,8 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
         let target = files.join(stored);
         fs::rename(stage.join(a), &target)?;
         if ui_helper(&target, (!cfg!(windows)).then_some(&files), image) {
-            private(&files.join(".hexu-ui-tag"), format!("{}\n", t.ui))?
+            let ui_tag = t.ui.as_deref().unwrap_or(&t.tag);
+            private(&files.join(".hexu-ui-tag"), format!("{ui_tag}\n"))?
         } else {
             fs::remove_file(target)?;
             warn(if cfg!(windows) {
@@ -910,8 +995,12 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
         versions::unskip(p, versions::DAEMON)?
     }
     tidy(c, p);
-    if cfg!(target_os = "macos") && spec.is_some() && local.is_none() {
-        ui = update_ui(c, p, &t.ui, false, false)?
+    if cfg!(target_os = "macos")
+        && spec.is_some()
+        && local.is_none()
+        && let Some(ui_tag) = t.ui.as_deref()
+    {
+        ui = update_ui(c, p, ui_tag, false, false)?
     }
     Ok((true, ui))
 }
@@ -953,10 +1042,11 @@ fn hold(p: &Paths, t: &mut Tags) -> Vec<String> {
     {
         t.tag = current
     }
-    if let Some(current) = installed_ui(p).and_then(|u| u.tag).filter(|c| *c != t.ui)
-        && leave(versions::UI, &t.ui)
+    if let Some(ui_tag) = &t.ui
+        && let Some(current) = installed_ui(p).and_then(|u| u.tag).filter(|c| c != ui_tag)
+        && leave(versions::UI, ui_tag)
     {
-        t.ui = current
+        t.ui = Some(current)
     }
     held
 }
@@ -968,13 +1058,13 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
     let (cli_change, ui_sum, existing) = thread::scope(|s| -> Result<_> {
         let a = s.spawn(|| -> Result<bool> {
             if let Some(tag) = t.hexu.as_deref().filter(|t| newer(t)) {
-                Ok(net.checksum(tag, &hexu_asset())? != sha(&env::current_exe()?)?)
+                Ok(net.checksum(CLI_REPO, tag, &hexu_asset())? != sha(&env::current_exe()?)?)
             } else {
                 Ok(false)
             }
         });
-        let b = s.spawn(|| match ui_asset(image).filter(|_| ui) {
-            Some((name, _)) => net.optional(&t.ui, name),
+        let b = s.spawn(|| match ui_asset(image).filter(|_| ui).zip(t.ui.as_deref()) {
+            Some(((name, _), ui_tag)) => net.optional(UI_REPO, ui_tag, name),
             None => Ok(None),
         });
         let existing = ui.then(|| installed_ui(p)).flatten();
@@ -982,18 +1072,22 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
     })?;
     let daemon_change = daemon && (!has || current.as_ref() != Some(&t.tag));
     let previous = existing.as_ref().and_then(|u| u.tag.as_deref());
-    let ui_change = ui_sum.is_some_and(|sum| match existing.as_ref() {
-        None => only.is_some() || !has,
-        Some(_) if previous.is_some_and(|s| rank(s) > rank(&t.ui)) => false,
-        Some(u) => u
-            .digest(p)
-            .map_or(previous != Some(&t.ui), |old| old != sum),
-    });
+    let ui_change = t
+        .ui
+        .as_deref()
+        .zip(ui_sum)
+        .is_some_and(|(ui_tag, sum)| match existing.as_ref() {
+            None => only.is_some() || !has,
+            Some(_) if previous.is_some_and(|s| rank(s) > rank(ui_tag)) => false,
+            Some(u) => u
+                .digest(p)
+                .map_or(previous != Some(ui_tag), |old| old != sum),
+        });
     let any = cli_change || daemon_change || ui_change;
     let report = json!({
         "tag": t.tag,
         "hexu_tag": t.hexu,
-        "hexu_ui_tag": ui.then_some(&t.ui),
+        "hexu_ui_tag": ui.then(|| t.ui.as_deref()).flatten(),
         "current_tag": current,
         "current_hexu_ui_tag": previous,
         "hexu_version": VERSION,
@@ -1010,8 +1104,17 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
     });
     let mut lines = vec![match only {
         Some("hexu") => format!("latest hexu release: {}", t.tag),
-        Some("hexu-ui") => format!("latest hexu-ui release: {}", t.ui),
-        None if t.ui != t.tag => format!("latest release: {} (hexu-ui: {})", t.tag, t.ui),
+        Some("hexu-ui") => format!(
+            "latest hexu-ui release: {}",
+            t.ui.as_deref().unwrap_or(&t.tag)
+        ),
+        None if t.ui.as_deref().is_some_and(|u| u != t.tag) => {
+            format!(
+                "latest release: {} (hexu-ui: {})",
+                t.tag,
+                t.ui.as_deref().unwrap()
+            )
+        }
         _ => format!("latest release: {}", t.tag),
     }];
     let state = |change: bool, from: &str, to: &str| {
@@ -1043,10 +1146,11 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
     if ui {
         lines.push(format!(
             "hexu-ui: {}",
-            match previous {
-                Some(old) => state(ui_change, old, &t.ui),
-                None if ui_change => format!("update available (-> {})", t.ui),
-                None => "up to date".into(),
+            match (previous, t.ui.as_deref()) {
+                (Some(old), Some(ui_tag)) => state(ui_change, old, ui_tag),
+                (Some(old), None) => format!("up to date ({old})"),
+                (None, Some(ui_tag)) if ui_change => format!("update available (-> {ui_tag})"),
+                (None, _) => "up to date".into(),
             }
         ))
     }
@@ -1090,8 +1194,9 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
                 .to_string_lossy()
         );
         Tags {
-            ui: tag.clone(),
+            ui: Some(tag.clone()),
             tag,
+            daemon_asset: None,
             hexu: None,
         }
     } else {
@@ -1142,7 +1247,11 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let (paseo_changed, hexu_ui_changed) = if server {
         install(c, p, &tags, image, ui)?
     } else if ui {
-        (false, update_ui(c, p, &tags.ui, image, true)?)
+        let ui_tag = tags
+            .ui
+            .as_deref()
+            .ok_or_else(|| error("not_found", "no hexu-ui release found"))?;
+        (false, update_ui(c, p, ui_tag, image, true)?)
     } else {
         (false, false)
     };
@@ -1150,12 +1259,13 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let changed = hexu_changed || paseo_changed || hexu_ui_changed || plugins_changed;
     let Tags {
         tag,
+        daemon_asset: _,
         hexu,
         ui: ui_tag,
     } = tags;
     if installing {
         let path = p.release().unwrap_or_else(|| p.opt.join("current"));
-        let label = if ui_tag != tag {
+        let label = if let Some(ui_tag) = ui_tag.as_deref().filter(|u| *u != tag) {
             format!("{tag} (hexu-ui {ui_tag})")
         } else {
             tag.clone()
@@ -1163,7 +1273,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         c.emit(
             json!({
                 "tag": tag,
-                "hexu_ui_tag": (!c.has("file")).then_some(&ui_tag),
+                "hexu_ui_tag": (!c.has("file")).then(|| ui_tag.as_deref()).flatten(),
                 "path": path,
                 "changed": changed,
             }),
@@ -1200,7 +1310,10 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         lines.push(line("Paseo", paseo_changed, &tag))
     }
     if ui {
-        lines.push(line("hexu-ui", hexu_ui_changed, &ui_tag))
+        lines.push(ui_tag.as_deref().map_or_else(
+            || "hexu-ui: no release found".into(),
+            |t| line("hexu-ui", hexu_ui_changed, t),
+        ))
     }
     if applied {
         lines.push("daemon handed over to the updated release".into())
@@ -1209,7 +1322,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         json!({
             "tag": tag,
             "hexu_tag": hexu,
-            "hexu_ui_tag": ui.then_some(ui_tag),
+            "hexu_ui_tag": ui.then(|| ui_tag).flatten(),
             "hexu_changed": hexu_changed,
             "paseo_changed": paseo_changed,
             "hexu_ui_changed": hexu_ui_changed,
@@ -1238,40 +1351,94 @@ mod tests {
     }
     #[test]
     fn tracks() {
-        let list = json!([{"tag_name":"v99-hexu-1","assets":[{"name":"a"}]},{"tag_name":"hexu-ui-v1.0.0","assets":[{"name":"a"}]},{"tag_name":"hexu-v2.0.0-3","assets":[{"name":"a"}]},{"tag_name":"hexu-v3.0.0","draft":true,"assets":[{"name":"a"}]}]);
+        let list = json!([
+            {"tag_name":"v99-hexu-1","assets":[{"name":"a"}]},
+            {"tag_name":"hexu-server-v0.23.2-1","assets":[{"name":"a"}]},
+            {"tag_name":"hexu-ui-v1.0.0","assets":[{"name":"a"}]},
+            {"tag_name":"hexu-v2.0.0-3","assets":[{"name":"a"}]},
+            {"tag_name":"hexu-v3.0.0","draft":true,"assets":[{"name":"a"}]}
+        ]);
         let l = list.as_array().unwrap();
         assert_eq!(select(l, "a", "hexu"), Some("hexu-v2.0.0-3"));
         assert_eq!(select(l, "a", "ui"), Some("hexu-ui-v1.0.0"));
-        assert_eq!(select(l, "a", "daemon"), Some("v99-hexu-1"));
+        assert_eq!(select(l, "a", "daemon"), Some("hexu-server-v0.23.2-1"));
         assert_eq!(select(l, "b", "hexu"), None);
         assert!(rank("hexu-v1.0.0-10") > rank("hexu-v1.0.0-2"));
+        assert!(rank("hexu-server-v0.23.2-10") > rank("hexu-server-v0.23.2-2"));
+        assert!(rank("hexu-server-v0.23.2-1") > rank("v0.23.2-hexu-99"));
     }
 
     #[test]
-    fn daemon_resolution_uses_releases_list_when_latest_is_hexu_ui() {
+    fn select_server_prefers_hexu_server_asset_with_hexud_fallback() {
+        let primary = server_asset();
+        let legacy = format!("hexud-{}{EXE}", host());
+        let both = json!([
+            {"tag_name": "v0.23.2-hexu-2", "assets": [{"name": legacy}]},
+            {"tag_name": "hexu-server-v0.23.2-1", "assets": [{"name": legacy}, {"name": primary}]}
+        ]);
+        assert_eq!(
+            select_server(both.as_array().unwrap()),
+            Some(("hexu-server-v0.23.2-1", primary.clone()))
+        );
+
+        let legacy_only = json!([
+            {"tag_name": "v0.23.2-hexu-2", "assets": [{"name": legacy}]}
+        ]);
+        assert_eq!(
+            select_server(legacy_only.as_array().unwrap()),
+            Some(("v0.23.2-hexu-2", legacy))
+        );
+    }
+
+    #[test]
+    fn daemon_resolution_uses_split_repos_and_releases_list() {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let daemon_file = daemon_asset();
-        let body = json!([
-            {"tag_name": "hexu-ui-v1.1.11", "draft": false, "prerelease": false, "assets": [{"name": "hexu-ui-windows-x64.exe"}]},
-            {"tag_name": "v0.23.0-hexu-12", "draft": false, "prerelease": false, "assets": [{"name": daemon_file}]}
+        let server_file = server_asset();
+        let legacy_file = format!("hexud-{}{EXE}", host());
+        let cli_file = hexu_asset();
+        let ui_file = ui_asset(false).map(|(a, _)| a).unwrap_or("hexu-ui-linux-x64");
+        let cli_body = json!([
+            {"tag_name": "hexu-v1.1.7", "draft": false, "prerelease": false, "assets": [{"name": cli_file}]}
+        ])
+        .to_string();
+        let ui_body = json!([
+            {"tag_name": "hexu-ui-v1.1.14", "draft": false, "prerelease": false, "assets": [{"name": ui_file}]}
+        ])
+        .to_string();
+        let srv_body = json!([
+            {"tag_name": "hexu-server-v0.23.2-1", "draft": false, "prerelease": false, "assets": [{"name": server_file}]},
+            {"tag_name": "v0.23.0-hexu-12", "draft": false, "prerelease": false, "assets": [{"name": legacy_file}]}
         ])
         .to_string();
         let mode = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
         let mode_srv = mode.clone();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_srv = seen.clone();
         let server = thread::spawn(move || {
-            for stream in listener.incoming().take(4) {
+            for stream in listener.incoming().take(6) {
                 let mut stream = stream.unwrap();
                 let mut req = [0u8; 1024];
                 let n = stream.read(&mut req).unwrap_or(0);
                 let line = std::str::from_utf8(&req[..n]).unwrap_or("").lines().next().unwrap_or("");
-                let resp = if line.contains("/releases/latest") {
+                let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+                seen_srv.lock().unwrap().push(path.clone());
+                let resp = if path.contains(&format!("/{SERVER_REPO}/releases/latest")) {
                     format!(
-                        "HTTP/1.1 302 Found\r\nLocation: http://{addr}/{REPO}/releases/tag/hexu-ui-v1.1.11\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nLocation: http://{addr}/{SERVER_REPO}/releases/tag/hexu-ui-v1.1.11\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
                 } else if mode_srv.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                    let body = if path.contains(&format!("/repos/{CLI_REPO}/releases")) {
+                        &cli_body
+                    } else if path.contains(&format!("/repos/{UI_REPO}/releases")) {
+                        &ui_body
+                    } else if path.contains(&format!("/repos/{SERVER_REPO}/releases")) {
+                        &srv_body
+                    } else {
+                        "[]"
+                    };
                     format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
@@ -1286,8 +1453,11 @@ mod tests {
         let net = Net {
             deadline: Some(Instant::now() + Duration::from_secs(5)),
         };
-        let resolved = resolve_tags(net, false, true, None).unwrap();
-        assert_eq!(resolved.tag, "v0.23.0-hexu-12");
+        let resolved = resolve_tags(net, true, true, Some(ui_file)).unwrap();
+        assert_eq!(resolved.hexu.as_deref(), Some("hexu-v1.1.7"));
+        assert_eq!(resolved.ui.as_deref(), Some("hexu-ui-v1.1.14"));
+        assert_eq!(resolved.tag, "hexu-server-v0.23.2-1");
+        assert_eq!(resolved.daemon_asset.as_deref(), Some(server_file.as_str()));
 
         mode.store(1, std::sync::atomic::Ordering::SeqCst);
         let err = resolve_tags(net, false, true, None).err().unwrap();
@@ -1295,5 +1465,10 @@ mod tests {
         assert!(err.message.contains("hexu-ui-v1.1.11"), "{}", err.message);
         unsafe { std::env::remove_var("HEXU_GITHUB") };
         server.join().unwrap();
+
+        let paths = seen.lock().unwrap();
+        assert!(paths.iter().any(|p| p.starts_with(&format!("/repos/{CLI_REPO}/releases"))));
+        assert!(paths.iter().any(|p| p.starts_with(&format!("/repos/{UI_REPO}/releases"))));
+        assert!(paths.iter().any(|p| p.starts_with(&format!("/repos/{SERVER_REPO}/releases"))));
     }
 }

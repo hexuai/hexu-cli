@@ -2,7 +2,7 @@
 
 ## Tooling and safety
 
-- Build and test `--locked` (`HOME=/home/maci gust cargo test --locked -j 64`). Test `installer/Cargo.toml` whenever touching `installer/` or `VERSION`.
+- Build and test `--locked` (`gust cargo test --locked -j 64`). Test `installer/Cargo.toml` whenever touching `installer/` or `VERSION`.
 - Keep `Cargo.toml` (root `hexu` CLI) free of GUI dependencies; Windows GUI onboarding lives strictly in `installer/`.
 - Write new scripts in TypeScript (`bun`), not Python.
 - Never stop or restart a live port-6767 daemon during tests; isolate `HOME`, `HEXU_HOME`, and `PASEO_HOME` in temp directories.

@@ -1,6 +1,6 @@
 use hexu_installer::{
     Component, InstallConfig, ProgressEvent, StepStatus,
-    net::{self, REPO},
+    net::{self, CLI_REPO, SERVER_REPO, UI_REPO},
     run_install,
     win_system::merge_windows_path,
 };
@@ -31,14 +31,20 @@ struct MockGitHub {
 }
 
 impl MockGitHub {
-    fn start(releases_json: Value, latest_tag: Option<&str>, files: HashMap<String, Vec<u8>>) -> Self {
+    fn start(
+        releases_by_repo: HashMap<String, Value>,
+        latest_by_repo: HashMap<String, String>,
+        files: HashMap<String, Vec<u8>>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_srv = Arc::clone(&stop);
-        let api_body = releases_json.to_string().into_bytes();
-        let latest = latest_tag.map(str::to_owned);
+        let api_bodies: HashMap<String, Vec<u8>> = releases_by_repo
+            .into_iter()
+            .map(|(repo, val)| (repo, val.to_string().into_bytes()))
+            .collect();
 
         let handle = thread::spawn(move || {
             while !stop_srv.load(Ordering::Relaxed) {
@@ -57,17 +63,22 @@ impl MockGitHub {
                     .unwrap_or("");
                 let path = line.split_whitespace().nth(1).unwrap_or("");
 
-                if path.starts_with(&format!("/repos/{REPO}/releases")) {
+                if let Some(rest) = path.strip_prefix("/repos/")
+                    && let Some((repo, _)) = rest.split_once("/releases")
+                    && let Some(api_body) = api_bodies.get(repo)
+                {
                     let header = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         api_body.len()
                     );
                     let _ = stream.write_all(header.as_bytes());
-                    let _ = stream.write_all(&api_body);
-                } else if path == format!("/{REPO}/releases/latest") {
-                    if let Some(tag) = &latest {
+                    let _ = stream.write_all(api_body);
+                } else if let Some(rest) = path.strip_prefix('/')
+                    && let Some(repo) = rest.strip_suffix("/releases/latest")
+                {
+                    if let Some(tag) = latest_by_repo.get(repo) {
                         let resp = format!(
-                            "HTTP/1.1 302 Found\r\nLocation: http://{addr}/{REPO}/releases/tag/{tag}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            "HTTP/1.1 302 Found\r\nLocation: http://{addr}/{repo}/releases/tag/{tag}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         );
                         let _ = stream.write_all(resp.as_bytes());
                     } else {
@@ -75,9 +86,7 @@ impl MockGitHub {
                             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                         );
                     }
-                } else if let Some(rel) = path.strip_prefix(&format!("/{REPO}/releases/download/"))
-                    && let Some(body) = files.get(rel)
-                {
+                } else if let Some(body) = files.get(path) {
                     let header = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                         body.len()
@@ -118,11 +127,17 @@ fn sha256_hex(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
-fn add_asset(files: &mut HashMap<String, Vec<u8>>, tag: &str, name: &str, body: Vec<u8>) {
+fn add_asset(
+    files: &mut HashMap<String, Vec<u8>>,
+    repo: &str,
+    tag: &str,
+    name: &str,
+    body: Vec<u8>,
+) {
     let sum = sha256_hex(&body);
-    files.insert(format!("{tag}/{name}"), body);
+    files.insert(format!("/{repo}/releases/download/{tag}/{name}"), body);
     files.insert(
-        format!("{tag}/{name}.sha256"),
+        format!("/{repo}/releases/download/{tag}/{name}.sha256"),
         format!("{sum}  {name}\n").into_bytes(),
     );
 }
@@ -226,16 +241,30 @@ fn end_to_end_installs_cli_ui_and_daemon_with_sha256_verification() {
     let daemon_asset = format!("hexud-{}", net::host());
 
     let mut files = HashMap::new();
-    add_asset(&mut files, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
-    add_asset(&mut files, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
-    add_asset(&mut files, "v0.23.2-hexu-5", &daemon_asset, fake_hexud_unpacker());
+    add_asset(&mut files, CLI_REPO, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
+    add_asset(&mut files, UI_REPO, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
+    add_asset(&mut files, SERVER_REPO, "v0.23.2-hexu-5", &daemon_asset, fake_hexud_unpacker());
 
-    let releases = json!([
-        {"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]},
-        {"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]},
-        {"tag_name": "v0.23.2-hexu-5", "draft": false, "prerelease": false, "assets": [{"name": daemon_asset}]}
+    let releases = HashMap::from([
+        (
+            CLI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]}]),
+        ),
+        (
+            UI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]}]),
+        ),
+        (
+            SERVER_REPO.to_owned(),
+            json!([{"tag_name": "v0.23.2-hexu-5", "draft": false, "prerelease": false, "assets": [{"name": daemon_asset}]}]),
+        ),
     ]);
-    let server = MockGitHub::start(releases, Some("v0.23.2-hexu-5"), files);
+    let latest = HashMap::from([
+        (CLI_REPO.to_owned(), "hexu-v1.0.0".to_owned()),
+        (UI_REPO.to_owned(), "hexu-ui-v1.2.0".to_owned()),
+        (SERVER_REPO.to_owned(), "v0.23.2-hexu-5".to_owned()),
+    ]);
+    let server = MockGitHub::start(releases, latest, files);
 
     // Pre-place a foreign `paseo` binary to verify the installer preserves it.
     let prefix = tmp.path().join("custom-prefix");
@@ -292,19 +321,27 @@ fn rejects_tampered_sha256_without_installing_corrupt_binary() {
     let (ui_asset, _) = net::ui_asset().unwrap();
 
     let mut files = HashMap::new();
-    add_asset(&mut files, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
-    add_asset(&mut files, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
+    add_asset(&mut files, CLI_REPO, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
+    add_asset(&mut files, UI_REPO, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
     // Tamper with the UI binary bytes after computing its .sha256.
     files
-        .get_mut(&format!("hexu-ui-v1.2.0/{ui_asset}"))
+        .get_mut(&format!("/{UI_REPO}/releases/download/hexu-ui-v1.2.0/{ui_asset}"))
         .unwrap()
         .extend_from_slice(b"# tampered");
 
-    let releases = json!([
-        {"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]},
-        {"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]}
+    let releases = HashMap::from([
+        (
+            CLI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]}]),
+        ),
+        (
+            UI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]}]),
+        ),
+        (SERVER_REPO.to_owned(), json!([])),
     ]);
-    let server = MockGitHub::start(releases, Some("hexu-v1.0.0"), files);
+    let latest = HashMap::from([(CLI_REPO.to_owned(), "hexu-v1.0.0".to_owned())]);
+    let server = MockGitHub::start(releases, latest, files);
 
     let out = installer_cmd(&tmp, &server.base_url(), &["--yes", "--no-launch"])
         .output()
@@ -325,14 +362,22 @@ fn handles_partial_availability_when_daemon_release_is_missing() {
     let (ui_asset, ui_stored) = net::ui_asset().unwrap();
 
     let mut files = HashMap::new();
-    add_asset(&mut files, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
-    add_asset(&mut files, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
+    add_asset(&mut files, CLI_REPO, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
+    add_asset(&mut files, UI_REPO, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
 
-    let releases = json!([
-        {"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]},
-        {"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]}
+    let releases = HashMap::from([
+        (
+            CLI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]}]),
+        ),
+        (
+            UI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]}]),
+        ),
+        (SERVER_REPO.to_owned(), json!([])),
     ]);
-    let server = MockGitHub::start(releases, Some("hexu-ui-v1.2.0"), files);
+    let latest = HashMap::from([(UI_REPO.to_owned(), "hexu-ui-v1.2.0".to_owned())]);
+    let server = MockGitHub::start(releases, latest, files);
 
     let out = installer_cmd(&tmp, &server.base_url(), &["--yes", "--no-launch"])
         .output()
@@ -366,21 +411,36 @@ fn supports_future_hexu_server_standalone_asset_and_cancellation() {
     let server_asset = format!("hexu-server-{}", net::host());
 
     let mut files = HashMap::new();
-    add_asset(&mut files, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
-    add_asset(&mut files, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
+    add_asset(&mut files, CLI_REPO, "hexu-v1.0.0", &cli_asset, fake_hexu_cli(&cli_log));
+    add_asset(&mut files, UI_REPO, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
     add_asset(
         &mut files,
-        "v0.24.0-hexu-1",
+        SERVER_REPO,
+        "hexu-server-v0.24.0-1",
         &server_asset,
         fake_hexu_server_standalone(),
     );
 
-    let releases = json!([
-        {"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]},
-        {"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]},
-        {"tag_name": "v0.24.0-hexu-1", "draft": false, "prerelease": false, "assets": [{"name": server_asset}]}
+    let releases = HashMap::from([
+        (
+            CLI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-v1.0.0", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]}]),
+        ),
+        (
+            UI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]}]),
+        ),
+        (
+            SERVER_REPO.to_owned(),
+            json!([{"tag_name": "hexu-server-v0.24.0-1", "draft": false, "prerelease": false, "assets": [{"name": server_asset}]}]),
+        ),
     ]);
-    let server = MockGitHub::start(releases, Some("v0.24.0-hexu-1"), files);
+    let latest = HashMap::from([
+        (CLI_REPO.to_owned(), "hexu-v1.0.0".to_owned()),
+        (UI_REPO.to_owned(), "hexu-ui-v1.2.0".to_owned()),
+        (SERVER_REPO.to_owned(), "hexu-server-v0.24.0-1".to_owned()),
+    ]);
+    let server = MockGitHub::start(releases, latest, files);
 
     // Pre-cancelled run stops immediately without mutating anything.
     let cancel = AtomicBool::new(true);

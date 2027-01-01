@@ -10,7 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const REPO: &str = "maci0/hexu";
+pub const CLI_REPO: &str = "maci0/hexu-cli";
+pub const UI_REPO: &str = "maci0/hexu-ui";
+pub const SERVER_REPO: &str = "maci0/hexu-server";
 
 pub fn host() -> String {
     format!(
@@ -44,8 +46,8 @@ pub fn ui_asset() -> Option<(&'static str, &'static str)> {
 pub fn daemon_asset_candidates() -> [String; 2] {
     let h = host();
     [
-        format!("hexud-{h}{EXE}"),
         format!("hexu-server-{h}{EXE}"),
+        format!("hexud-{h}{EXE}"),
     ]
 }
 
@@ -56,8 +58,20 @@ pub fn github_base() -> String {
         .to_owned()
 }
 
-pub fn release_url(tag: &str, asset: &str) -> String {
-    format!("{}/{REPO}/releases/download/{tag}/{asset}", github_base())
+pub fn api_base() -> String {
+    if let Some(override_base) = fs_ops::env_non_empty("HEXU_INSTALLER_API_BASE") {
+        return override_base.trim_end_matches('/').to_owned();
+    }
+    let base = github_base();
+    if base == "https://github.com" {
+        "https://api.github.com".into()
+    } else {
+        base
+    }
+}
+
+pub fn release_url(repo: &str, tag: &str, asset: &str) -> String {
+    format!("{}/{repo}/releases/download/{tag}/{asset}", github_base())
 }
 
 pub fn safe_tag(s: &str) -> bool {
@@ -83,9 +97,13 @@ pub fn is_hexu_tag(s: &str) -> bool {
         })
 }
 
+pub fn is_server_tag(s: &str) -> bool {
+    s.starts_with("hexu-server-v") || s.starts_with('v')
+}
+
 pub fn tag_rank(s: &str) -> (bool, Vec<u64>) {
     (
-        is_hexu_tag(s) || s.starts_with("hexu-ui-v"),
+        is_hexu_tag(s) || s.starts_with("hexu-ui-v") || s.starts_with("hexu-server-v"),
         s.split(|c: char| !c.is_ascii_digit())
             .filter_map(|n| n.parse().ok())
             .collect(),
@@ -94,6 +112,7 @@ pub fn tag_rank(s: &str) -> (bool, Vec<u64>) {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseTarget {
+    pub repo: String,
     pub tag: String,
     pub asset: String,
 }
@@ -127,10 +146,31 @@ fn select_from_list<'a>(list: &'a [Json], asset: &str, track: &str) -> Option<&'
                 && match track {
                     "hexu" => is_hexu_tag(tag),
                     "ui" => tag.starts_with('v') || tag.starts_with("hexu-ui-v"),
-                    _ => tag.starts_with('v'),
+                    _ => is_server_tag(tag),
                 }
         })
         .max_by_key(|tag| tag_rank(tag))
+}
+
+fn select_daemon_from_list(list: &[Json], candidates: &[String]) -> Option<ReleaseTarget> {
+    list.iter()
+        .filter(|j| j["draft"] != true && j["prerelease"] != true)
+        .filter_map(|j| {
+            let tag = j["tag_name"].as_str()?;
+            if !safe_tag(tag) || !is_server_tag(tag) {
+                return None;
+            }
+            let assets = j["assets"].as_array()?;
+            let asset = candidates
+                .iter()
+                .find(|cand| assets.iter().any(|a| a["name"] == cand.as_str()))?;
+            Some(ReleaseTarget {
+                repo: SERVER_REPO.to_owned(),
+                tag: tag.to_owned(),
+                asset: asset.clone(),
+            })
+        })
+        .max_by(|a, b| tag_rank(&a.tag).cmp(&tag_rank(&b.tag)))
 }
 
 #[derive(Clone, Copy)]
@@ -190,8 +230,8 @@ impl Net {
         }
     }
 
-    pub fn fetch_checksum(self, tag: &str, asset: &str) -> Result<String> {
-        let addr = release_url(tag, &format!("{asset}.sha256"));
+    pub fn fetch_checksum(self, repo: &str, tag: &str, asset: &str) -> Result<String> {
+        let addr = release_url(repo, tag, &format!("{asset}.sha256"));
         let mut response = self.get(&addr, true, false)?;
         let body = response.body_mut().read_to_string().map_err(|err| {
             if matches!(err, ureq::Error::Timeout(_)) {
@@ -212,21 +252,18 @@ impl Net {
         Ok(sum.to_lowercase())
     }
 
-    pub fn optional_checksum(self, tag: &str, asset: &str) -> Result<Option<String>> {
-        match self.fetch_checksum(tag, asset) {
+    pub fn optional_checksum(self, repo: &str, tag: &str, asset: &str) -> Result<Option<String>> {
+        match self.fetch_checksum(repo, tag, asset) {
             Err(err) if err.kind == "not_found" => Ok(None),
             other => other.map(Some),
         }
     }
 
-    pub fn fetch_releases_api(self) -> Option<Vec<Json>> {
-        let mut api = github_base();
-        if api == "https://github.com" {
-            api = "https://api.github.com".into();
-        }
+    pub fn fetch_releases_api(self, repo: &str) -> Option<Vec<Json>> {
+        let api = api_base();
         let mut response = self
             .get(
-                &format!("{api}/repos/{REPO}/releases?per_page=100"),
+                &format!("{api}/repos/{repo}/releases?per_page=100"),
                 true,
                 false,
             )
@@ -234,8 +271,8 @@ impl Net {
         serde_json::from_reader(response.body_mut().as_reader().take(32 * 1024 * 1024)).ok()
     }
 
-    pub fn fetch_latest_tag(self) -> Result<String> {
-        let addr = format!("{}/{REPO}/releases/latest", github_base());
+    pub fn fetch_latest_tag(self, repo: &str) -> Result<String> {
+        let addr = format!("{}/{repo}/releases/latest", github_base());
         let response = self.get(&addr, false, false)?;
         response
             .headers()
@@ -253,73 +290,92 @@ impl Net {
     }
 
     pub fn discover_releases(self) -> Result<DiscoveredReleases> {
-        let (list, latest) = thread::scope(|s| {
-            let api = s.spawn(|| self.fetch_releases_api());
-            let latest = s.spawn(|| self.fetch_latest_tag());
-            (api.join().unwrap(), latest.join().unwrap())
+        let (cli_list, cli_latest, ui_list, ui_latest, srv_list, srv_latest) = thread::scope(|s| {
+            let cli_api = s.spawn(|| self.fetch_releases_api(CLI_REPO));
+            let cli_lat = s.spawn(|| self.fetch_latest_tag(CLI_REPO));
+            let ui_api = s.spawn(|| ui_asset().and_then(|_| self.fetch_releases_api(UI_REPO)));
+            let ui_lat = s.spawn(|| ui_asset().map(|_| self.fetch_latest_tag(UI_REPO)));
+            let srv_api = s.spawn(|| self.fetch_releases_api(SERVER_REPO));
+            let srv_lat = s.spawn(|| self.fetch_latest_tag(SERVER_REPO));
+            (
+                cli_api.join().unwrap(),
+                cli_lat.join().unwrap(),
+                ui_api.join().unwrap(),
+                ui_lat.join().unwrap(),
+                srv_api.join().unwrap(),
+                srv_lat.join().unwrap(),
+            )
         });
-        let (latest, latest_err) = match latest {
+
+        let (cli_latest, cli_err) = match cli_latest {
             Ok(tag) => (Some(tag), None),
             Err(err) => (None, Some(err)),
         };
+        let ui_latest = ui_latest.and_then(|r| r.ok());
+        let srv_latest = srv_latest.ok();
 
-        if list.is_none() && latest.is_none() {
-            return Err(latest_err.unwrap_or_else(|| {
+        if cli_list.is_none()
+            && cli_latest.is_none()
+            && ui_list.is_none()
+            && ui_latest.is_none()
+            && srv_list.is_none()
+            && srv_latest.is_none()
+        {
+            return Err(cli_err.unwrap_or_else(|| {
                 InstallerError::new("unavailable", "could not reach GitHub Releases")
                     .hint("check your network connection and retry")
             }));
         }
 
-        let list = list.unwrap_or_default();
+        let cli_list = cli_list.unwrap_or_default();
         let cli_name = hexu_asset();
-        let mut hexu = select_from_list(&list, &cli_name, "hexu").map(|tag| ReleaseTarget {
+        let mut hexu = select_from_list(&cli_list, &cli_name, "hexu").map(|tag| ReleaseTarget {
+            repo: CLI_REPO.to_owned(),
             tag: tag.to_owned(),
             asset: cli_name.clone(),
         });
         if hexu.is_none()
-            && let Some(tag) = latest.as_deref()
-            && self.optional_checksum(tag, &cli_name)?.is_some()
+            && let Some(tag) = cli_latest.as_deref()
+            && self.optional_checksum(CLI_REPO, tag, &cli_name)?.is_some()
         {
             hexu = Some(ReleaseTarget {
+                repo: CLI_REPO.to_owned(),
                 tag: tag.to_owned(),
                 asset: cli_name.clone(),
             });
         }
 
+        let ui_list = ui_list.unwrap_or_default();
         let mut ui = ui_asset().and_then(|(asset, _)| {
-            select_from_list(&list, asset, "ui").map(|tag| ReleaseTarget {
+            select_from_list(&ui_list, asset, "ui").map(|tag| ReleaseTarget {
+                repo: UI_REPO.to_owned(),
                 tag: tag.to_owned(),
                 asset: asset.to_owned(),
             })
         });
         if ui.is_none()
             && let Some((asset, _)) = ui_asset()
-            && let Some(tag) = latest.as_deref()
-            && self.optional_checksum(tag, asset)?.is_some()
+            && let Some(tag) = ui_latest.as_deref()
+            && self.optional_checksum(UI_REPO, tag, asset)?.is_some()
         {
             ui = Some(ReleaseTarget {
+                repo: UI_REPO.to_owned(),
                 tag: tag.to_owned(),
                 asset: asset.to_owned(),
             });
         }
 
+        let srv_list = srv_list.unwrap_or_default();
         let daemon_candidates = daemon_asset_candidates();
-        let mut daemon = daemon_candidates
-            .iter()
-            .filter_map(|asset| {
-                select_from_list(&list, asset, "daemon").map(|tag| ReleaseTarget {
-                    tag: tag.to_owned(),
-                    asset: asset.clone(),
-                })
-            })
-            .max_by(|a, b| tag_rank(&a.tag).cmp(&tag_rank(&b.tag)));
+        let mut daemon = select_daemon_from_list(&srv_list, &daemon_candidates);
 
         if daemon.is_none()
-            && let Some(tag) = latest.as_deref().filter(|t| t.starts_with('v'))
+            && let Some(tag) = srv_latest.as_deref().filter(|t| is_server_tag(t))
         {
             for asset in &daemon_candidates {
-                if self.optional_checksum(tag, asset)?.is_some() {
+                if self.optional_checksum(SERVER_REPO, tag, asset)?.is_some() {
                     daemon = Some(ReleaseTarget {
+                        repo: SERVER_REPO.to_owned(),
                         tag: tag.to_owned(),
                         asset: asset.clone(),
                     });
@@ -333,6 +389,7 @@ impl Net {
 
     pub fn download_verified(
         self,
+        repo: &str,
         tag: &str,
         asset: &str,
         expected_sha256: &str,
@@ -343,7 +400,7 @@ impl Net {
         if cancelled.load(Ordering::Relaxed) {
             return Err(InstallerError::cancelled());
         }
-        let addr = release_url(tag, asset);
+        let addr = release_url(repo, tag, asset);
         let mut response = self.get(&addr, true, true)?;
         let total = response
             .headers()
@@ -441,6 +498,7 @@ mod tests {
             {"tag_name": "hexu-v1.0.0-2", "draft": false, "prerelease": false, "assets": [{"name": "hexu-windows-x64.exe"}]},
             {"tag_name": "hexu-v2.0.0", "draft": true, "prerelease": false, "assets": [{"name": "hexu-windows-x64.exe"}]},
             {"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": "hexu-ui-windows-x64.exe"}]},
+            {"tag_name": "hexu-server-v0.23.2-1", "draft": false, "prerelease": false, "assets": [{"name": "hexu-server-windows-x64.exe"}, {"name": "hexud-windows-x64.exe"}]},
             {"tag_name": "v0.23.2-hexu-2", "draft": false, "prerelease": false, "assets": [{"name": "hexu-ui-windows-x64.exe"}, {"name": "hexud-windows-x64.exe"}]},
             {"tag_name": "v0.24.0-hexu-1", "draft": false, "prerelease": true, "assets": [{"name": "hexud-windows-x64.exe"}]}
         ]);
@@ -454,8 +512,31 @@ mod tests {
             Some("hexu-ui-v1.2.0")
         );
         assert_eq!(
-            select_from_list(entries, "hexud-windows-x64.exe", "daemon"),
-            Some("v0.23.2-hexu-2")
+            select_from_list(entries, "hexu-server-windows-x64.exe", "daemon"),
+            Some("hexu-server-v0.23.2-1")
+        );
+        let candidates = vec![
+            "hexu-server-windows-x64.exe".to_owned(),
+            "hexud-windows-x64.exe".to_owned(),
+        ];
+        assert_eq!(
+            select_daemon_from_list(entries, &candidates),
+            Some(ReleaseTarget {
+                repo: SERVER_REPO.to_owned(),
+                tag: "hexu-server-v0.23.2-1".to_owned(),
+                asset: "hexu-server-windows-x64.exe".to_owned(),
+            })
+        );
+        let legacy_only = json!([
+            {"tag_name": "v0.23.2-hexu-2", "draft": false, "prerelease": false, "assets": [{"name": "hexud-windows-x64.exe"}]}
+        ]);
+        assert_eq!(
+            select_daemon_from_list(legacy_only.as_array().unwrap(), &candidates),
+            Some(ReleaseTarget {
+                repo: SERVER_REPO.to_owned(),
+                tag: "v0.23.2-hexu-2".to_owned(),
+                asset: "hexud-windows-x64.exe".to_owned(),
+            })
         );
     }
 

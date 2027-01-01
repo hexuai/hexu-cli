@@ -1,5 +1,6 @@
-// Runs install.sh for macOS against a stand-in for GitHub. On a Mac it uses the real disk image
-// tools, elsewhere fakes of them. Run: make hexu && node --test scripts/install.test.ts
+// Runs install.sh for macOS and Linux against a stand-in for GitHub's split repos.
+// On a Mac it uses the real disk image tools, elsewhere fakes of them.
+// Run: HEXU_BINARY=target/debug/hexu node --test scripts/install.test.ts
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,31 +15,44 @@ const SCRIPT = join(import.meta.dirname, "..", "install.sh");
 const IS_MAC = process.platform === "darwin";
 const HOST = IS_MAC && process.arch === "x64" ? "darwin-x64" : "darwin-arm64";
 const HEXU = `hexu-${HOST}`;
-const PASEO = `hexud-${HOST}`;
+const SERVER = `hexu-server-${HOST}`;
+const LEGACY_PASEO = `hexud-${HOST}`;
 const DMG = "hexu-ui-macos.dmg";
-const REPO = "/maci0/hexu";
+const CLI_REPO = "/maci0/hexu-cli";
+const UI_REPO = "/maci0/hexu-ui";
+const SERVER_REPO = "/maci0/hexu-server";
+
+type ApiRelease = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Array<{ name: string }> };
 
 const root = mkdtempSync(join(tmpdir(), "install-test-"));
 const files = new Map<string, Buffer>();
-let tags: string[] = [];
-let latest = "";
+const tagsByRepo = new Map<string, string[]>();
+const latestByRepo = new Map<string, string>();
+const apiReleasesByRepo = new Map<string, ApiRelease[] | null>();
 let broken = "";
-let apiReleases: Array<{ tag_name: string; draft?: boolean; prerelease?: boolean; assets: Array<{ name: string }> }> | null = null;
 
 const server = createServer((request, response) => {
   const path = request.url!;
   if (broken !== "" && path.includes(broken)) return response.writeHead(500).end();
-  if (path.startsWith(`/repos${REPO}/releases`)) {
-    if (apiReleases === null) return response.writeHead(404).end();
-    return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(apiReleases));
+
+  for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
+    if (path.startsWith(`/repos${repo}/releases`)) {
+      const list = apiReleasesByRepo.get(repo) ?? null;
+      if (list === null) return response.writeHead(404).end();
+      return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(list));
+    }
+    if (path === `${repo}/releases/latest`) {
+      const latest = latestByRepo.get(repo);
+      if (!latest) return response.writeHead(404).end();
+      return response.writeHead(302, { location: `http://${request.headers.host}${repo}/releases/tag/${latest}` }).end();
+    }
+    if (path === `${repo}/releases.atom`) {
+      const tags = tagsByRepo.get(repo) ?? [];
+      const link = (tag: string) => `  <link rel="alternate" type="text/html" href="https://github.com${repo}/releases/tag/${tag}"/>\n`;
+      return response.end(`<feed>\n${tags.map(link).join("")}</feed>\n`);
+    }
   }
-  if (path === `${REPO}/releases/latest`) {
-    return response.writeHead(302, { location: `http://${request.headers.host}${REPO}/releases/tag/${latest}` }).end();
-  }
-  if (path === `${REPO}/releases.atom`) {
-    const link = (tag: string) => `  <link rel="alternate" type="text/html" href="https://github.com${REPO}/releases/tag/${tag}"/>\n`;
-    return response.end(`<feed>\n${tags.map(link).join("")}</feed>\n`);
-  }
+
   const body = files.get(path);
   return body === undefined ? response.writeHead(404).end() : response.end(body);
 });
@@ -60,22 +74,34 @@ function image(version: string, status = 0): Buffer {
   return readFileSync(file);
 }
 
-function release(
+function repoForAsset(name: string): string {
+  if (name.startsWith("hexu-ui-")) return UI_REPO;
+  if (name.startsWith("hexu-server-") || name.startsWith("hexud-")) return SERVER_REPO;
+  return CLI_REPO;
+}
+
+function releaseIn(
+  repo: string,
   tag: string,
   assets: Record<string, Buffer | string>,
   opts: { makeLatest?: boolean; draft?: boolean; prerelease?: boolean } = {},
 ): void {
   const isLatest = opts.makeLatest ?? true;
-  if (!opts.draft && !opts.prerelease) tags.unshift(tag);
-  if (isLatest) latest = tag;
+  if (!opts.draft && !opts.prerelease) {
+    const list = tagsByRepo.get(repo) ?? [];
+    list.unshift(tag);
+    tagsByRepo.set(repo, list);
+  }
+  if (isLatest) latestByRepo.set(repo, tag);
   for (const [name, content] of Object.entries(assets)) {
     const bytes = Buffer.from(content);
     const sum = createHash("sha256").update(bytes).digest("hex");
-    files.set(`${REPO}/releases/download/${tag}/${name}`, bytes);
-    files.set(`${REPO}/releases/download/${tag}/${name}.sha256`, Buffer.from(`${sum}  ${name}\n`));
+    files.set(`${repo}/releases/download/${tag}/${name}`, bytes);
+    files.set(`${repo}/releases/download/${tag}/${name}.sha256`, Buffer.from(`${sum}  ${name}\n`));
   }
-  if (apiReleases !== null) {
-    apiReleases.unshift({
+  const api = apiReleasesByRepo.get(repo);
+  if (api !== null && api !== undefined) {
+    api.unshift({
       tag_name: tag,
       draft: opts.draft ?? false,
       prerelease: opts.prerelease ?? false,
@@ -84,14 +110,37 @@ function release(
   }
 }
 
+/** Convenience helper routing each asset to its corresponding split repository. */
+function release(
+  tag: string,
+  assets: Record<string, Buffer | string>,
+  opts: { makeLatest?: boolean; draft?: boolean; prerelease?: boolean } = {},
+): void {
+  const grouped = new Map<string, Record<string, Buffer | string>>();
+  for (const [name, content] of Object.entries(assets)) {
+    const repo = repoForAsset(name);
+    const bucket = grouped.get(repo) ?? {};
+    bucket[name] = content;
+    grouped.set(repo, bucket);
+  }
+  for (const [repo, bucket] of grouped.entries()) {
+    releaseIn(repo, tag, bucket, opts);
+  }
+}
+
 /** A hexu that writes down its arguments. */
 const hexu = (tag: string) => `#!/bin/sh\necho "${tag} $1 \${2##*/}" >> "$HEXU_PREFIX/calls"\n`;
 
 function reset(enableApi = false): void {
   files.clear();
-  tags = [];
+  tagsByRepo.clear();
+  latestByRepo.clear();
+  apiReleasesByRepo.clear();
   broken = "";
-  apiReleases = enableApi ? [] : null;
+  for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
+    tagsByRepo.set(repo, []);
+    apiReleasesByRepo.set(repo, enableApi ? [] : null);
+  }
 }
 
 type InstallFixture = {
@@ -167,17 +216,19 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("installs hexu, the daemon and hexu.app of the latest release", async () => {
-  reset();
-  release("v1-1", { [HEXU]: hexu("v1-1"), [PASEO]: "daemon", [DMG]: image("one") });
+test("installs hexu, hexu-server and hexu.app from split repositories", async () => {
+  reset(true);
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { [HEXU]: hexu("hexu-v1.1.7") });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [SERVER]: "daemon" });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.14", { [DMG]: image("one") });
   const done = await install();
   assert.equal(done.status, 0, done.output);
-  assert.equal(done.calls, "v1-1 install \n");
+  assert.equal(done.calls, "hexu-v1.1.7 install \n");
   assert.equal(done.version, "one");
   assert.deepEqual(done.applications, ["hexu.app"], "a draft stays");
   assert.deepEqual(done.commands, ["hexu"]);
-  const sum = createHash("sha256").update(files.get(`${REPO}/releases/download/v1-1/${DMG}`)!).digest("hex");
-  assert.deepEqual(JSON.parse(done.record!), { tag: "v1-1", sha256: sum, path: done.app });
+  const sum = createHash("sha256").update(files.get(`${UI_REPO}/releases/download/hexu-ui-v1.1.14/${DMG}`)!).digest("hex");
+  assert.deepEqual(JSON.parse(done.record!), { tag: "hexu-ui-v1.1.14", sha256: sum, path: done.app });
 });
 
 test("installs into /Applications when writable and falls back to ~/Applications", async () => {
@@ -206,26 +257,46 @@ test("replaces an app in /Applications and takes its folder over ~/Applications"
   assert.equal(JSON.parse(done.record!).path, done.app);
 });
 
-test("takes the files of an older release while the latest has none for macOS", async () => {
+test("takes older macOS files via Atom when latest lacks them and prefers hexu-server with hexud fallback", async () => {
   reset();
-  release("v1-1", { [HEXU]: hexu("v1-1"), [PASEO]: "daemon", [DMG]: image("one") });
-  release("v1-2", { [HEXU]: hexu("v1-2"), [PASEO]: "daemon" });
-  release("v1-3", { "hexu-linux-x64": "" });
-  tags.unshift("v1-4"); // a tag newer than the latest release is not one to install
+  releaseIn(CLI_REPO, "hexu-v1.1.1", { [HEXU]: hexu("hexu-v1.1.1") });
+  releaseIn(CLI_REPO, "hexu-v1.1.2", { [HEXU]: hexu("hexu-v1.1.2") });
+  releaseIn(CLI_REPO, "hexu-v1.1.3", { "hexu-linux-x64": "" });
+  tagsByRepo.get(CLI_REPO)!.unshift("hexu-v1.1.4"); // newer than latest is not installed
+
+  releaseIn(SERVER_REPO, "v0.23.2-hexu-1", { [LEGACY_PASEO]: "legacy-daemon" });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [SERVER]: "new-daemon" });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-2", { "hexu-server-linux-x64": "" });
+
+  releaseIn(UI_REPO, "hexu-ui-v1.1.1", { [DMG]: image("one") });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.2", { "hexu-ui-linux-x64": "" });
+
   const done = await install();
   assert.equal(done.status, 0, done.output);
-  assert.equal(done.calls, `v1-2 install ${PASEO}\n`);
+  assert.equal(done.calls, `hexu-v1.1.2 install ${SERVER}\n`);
   assert.equal(done.version, "one");
-  assert.equal(JSON.parse(done.record!).tag, "v1-1");
+  assert.equal(JSON.parse(done.record!).tag, "hexu-ui-v1.1.1");
+
+  // Also verify graceful fallback to legacy hexud-<host> when hexu-server-<host> is absent.
+  reset();
+  releaseIn(CLI_REPO, "hexu-v1.1.2", { [HEXU]: hexu("hexu-v1.1.2") });
+  releaseIn(SERVER_REPO, "v0.23.2-hexu-1", { [LEGACY_PASEO]: "legacy-daemon" });
+  releaseIn(SERVER_REPO, "v0.23.2-hexu-2", { "hexud-linux-x64": "" });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.1", { [DMG]: image("legacy-ok") });
+  const fallback = await install();
+  assert.equal(fallback.status, 0, fallback.output);
+  assert.equal(fallback.calls, `hexu-v1.1.2 install ${LEGACY_PASEO}\n`);
+  assert.equal(fallback.version, "legacy-ok");
 });
 
 test("installs the daemon and fails if no release has hexu-ui", async () => {
   reset();
-  release("v1-1", { [HEXU]: hexu("v1-1") });
+  releaseIn(CLI_REPO, "hexu-v1.0.0", { [HEXU]: hexu("hexu-v1.0.0") });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [SERVER]: "daemon" });
   const done = await install();
   assert.equal(done.status, 1);
   assert.match(done.output, /hexu\.app is not\n$/);
-  assert.equal(done.calls, "v1-1 install \n");
+  assert.equal(done.calls, "hexu-v1.0.0 install \n");
   assert.equal(done.version, "old");
 });
 
@@ -238,7 +309,7 @@ test("keeps the old app if the new one is damaged or does not start", async () =
   assert.equal(done.version, "old");
   assert.deepEqual(done.applications, ["hexu.app"], "a draft stays");
 
-  files.set(`${REPO}/releases/download/v1-1/${DMG}`, Buffer.from("damaged"));
+  files.set(`${UI_REPO}/releases/download/v1-1/${DMG}`, Buffer.from("damaged"));
   done = await install();
   assert.equal(done.status, 1);
   assert.equal(done.version, "old");
@@ -248,8 +319,8 @@ test("keeps the old app if the new one is damaged or does not start", async () =
 
 test("does not take a server error for a missing file", async () => {
   reset();
-  release("v1-1", { [HEXU]: hexu("v1-1") });
-  release("v1-2", { [HEXU]: hexu("v1-2") });
+  releaseIn(CLI_REPO, "v1-1", { [HEXU]: hexu("v1-1") });
+  releaseIn(CLI_REPO, "v1-2", { [HEXU]: hexu("v1-2") });
   broken = `v1-2/${HEXU}.sha256`;
   const done = await install();
   assert.equal(done.status, 1);
@@ -259,41 +330,47 @@ test("does not take a server error for a missing file", async () => {
 
 test("says that nothing is there for macOS", async () => {
   reset();
-  release("v1-1", { "hexu-linux-x64": "" });
+  releaseIn(CLI_REPO, "hexu-v1.0.0", { "hexu-linux-x64": "" });
   const done = await install();
   assert.equal(done.status, 1);
   assert.match(done.output, new RegExp(`No release has ${HEXU} yet`));
 });
 
-test("resolves decoupled hexu-ui-v* release alongside /releases/latest daemon release on macOS", async () => {
+test("resolves decoupled hexu-ui-v* release alongside hexu-server-v* release on macOS", async () => {
   reset(true);
-  release("v0.23.0-hexu-12", { [HEXU]: hexu("v0.23.0-hexu-12"), [PASEO]: "daemon", [DMG]: image("0.23.0-hexu-12") });
-  release("hexu-ui-v1.0.0", { [DMG]: image("1.0.0") }, { makeLatest: false });
-  release("hexu-ui-v1.0.1", { "hexu-ui-linux-x64": "linux-only" }, { makeLatest: false });
-  release("hexu-ui-v1.0.2", { [DMG]: image("draft-ui") }, { makeLatest: false, draft: true });
-  release("hexu-ui-v1.0.2-rc1", { [DMG]: image("pre-ui") }, { makeLatest: false, prerelease: true });
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { [HEXU]: hexu("hexu-v1.1.7") });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [SERVER]: "daemon" });
+  releaseIn(UI_REPO, "v0.23.0-hexu-12", { [DMG]: image("0.23.0-hexu-12") });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.0", { [DMG]: image("1.0.0") }, { makeLatest: false });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.1", { "hexu-ui-linux-x64": "linux-only" }, { makeLatest: false });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.2", { [DMG]: image("draft-ui") }, { makeLatest: false, draft: true });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.2-rc1", { [DMG]: image("pre-ui") }, { makeLatest: false, prerelease: true });
 
   const done = await install();
   assert.equal(done.status, 0, done.output);
-  assert.equal(done.calls, "v0.23.0-hexu-12 install \n");
+  assert.equal(done.calls, "hexu-v1.1.7 install \n");
   assert.equal(done.version, "1.0.0");
   assert.equal(JSON.parse(done.record!).tag, "hexu-ui-v1.0.0");
 });
 
 test("falls back cleanly to /releases/latest when the releases API is unavailable", async () => {
   reset(true);
-  release("v0.23.0-hexu-12", { [HEXU]: hexu("v0.23.0-hexu-12"), [PASEO]: "daemon", [DMG]: image("0.23.0-hexu-12") });
-  release("hexu-ui-v1.0.0", { [DMG]: image("1.0.0") }, { makeLatest: false });
-  apiReleases = null; // Simulate GitHub API 404/unavailable.
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { [HEXU]: hexu("hexu-v1.1.7") });
+  releaseIn(SERVER_REPO, "v0.23.0-hexu-12", { [LEGACY_PASEO]: "daemon" });
+  releaseIn(UI_REPO, "v0.23.0-hexu-12", { [DMG]: image("0.23.0-hexu-12") });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.0", { [DMG]: image("1.0.0") }, { makeLatest: false });
+  for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
+    apiReleasesByRepo.set(repo, null); // Simulate GitHub API 404/unavailable.
+  }
 
   const done = await install();
   assert.equal(done.status, 0, done.output);
-  assert.equal(done.calls, "v0.23.0-hexu-12 install \n");
+  assert.equal(done.calls, "hexu-v1.1.7 install \n");
   assert.equal(done.version, "0.23.0-hexu-12");
   assert.equal(JSON.parse(done.record!).tag, "v0.23.0-hexu-12");
 });
 
-test("installs newer decoupled hexu-ui-v* binary on Linux x64 when /releases/latest is an older daemon tag", async () => {
+test("installs newer decoupled hexu-ui-v* binary on Linux x64 from maci0/hexu-ui", async () => {
   if (IS_MAC) return;
   reset(true);
   const home = mkdtempSync(join(root, "linux-home-"));
@@ -308,16 +385,17 @@ printf '#!/bin/sh\\necho hexu-ui-old\\n' > "$HEXU_PREFIX/opt/hexu/current/hexu-u
 chmod 755 "$HEXU_PREFIX/opt/hexu/current/hexu-ui"
 printf 'v0.23.0-hexu-12\\n' > "$HEXU_PREFIX/opt/hexu/current/.hexu-ui-tag"
 ln -sfn "$HEXU_PREFIX/opt/hexu/current/hexu-ui" "$HEXU_PREFIX/bin/hexu-ui"
-echo "v0.23.0-hexu-12 $1" >> "$HEXU_PREFIX/calls"
+echo "hexu-v1.1.7 $1" >> "$HEXU_PREFIX/calls"
 `;
   const linuxUiNew = `#!/bin/sh
 if [ "$1" = "--version" ]; then echo "hexu-ui 1.0.1"; exit 0; fi
 if [ "$1" = "desktop-files" ]; then exit 0; fi
 echo "hexu-ui-1.0.1"
 `;
-  release("v0.23.0-hexu-12", { "hexu-linux-x64": linuxHexu, "hexu-ui-linux-x64": "#!/bin/sh\necho old\n" });
-  release("hexu-ui-v1.0.0", { "hexu-ui-linux-x64": "#!/bin/sh\necho 1.0.0\n" }, { makeLatest: false });
-  release("hexu-ui-v1.0.1", { "hexu-ui-linux-x64": linuxUiNew }, { makeLatest: false });
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { "hexu-linux-x64": linuxHexu });
+  releaseIn(UI_REPO, "v0.23.0-hexu-12", { "hexu-ui-linux-x64": "#!/bin/sh\necho old\n" });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.0", { "hexu-ui-linux-x64": "#!/bin/sh\necho 1.0.0\n" }, { makeLatest: false });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.1", { "hexu-ui-linux-x64": linuxUiNew }, { makeLatest: false });
 
   const env = {
     ...process.env,
@@ -332,7 +410,7 @@ echo "hexu-ui-1.0.1"
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => (output += data));
   const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
   assert.equal(status, 0, output);
-  assert.equal(readFileSync(join(home, "prefix", "calls"), "utf8"), "v0.23.0-hexu-12 install\n");
+  assert.equal(readFileSync(join(home, "prefix", "calls"), "utf8"), "hexu-v1.1.7 install\n");
   assert.equal(
     readFileSync(join(home, "prefix", "opt", "hexu", "current", ".hexu-ui-tag"), "utf8").trim(),
     "hexu-ui-v1.0.1",
@@ -345,7 +423,7 @@ echo "hexu-ui-1.0.1"
 
 test("macOS install.sh leaves existing Paseo.app and LaunchAgents untouched", async () => {
   reset();
-  release("v1-1", { [HEXU]: hexu("v1-1"), [PASEO]: "daemon", [DMG]: image("one") });
+  release("v1-1", { [HEXU]: hexu("v1-1"), [SERVER]: "daemon", [DMG]: image("one") });
   const home = mkdtempSync(join(root, "home-mac-existing-"));
   const appsDir = join(home, "Applications");
   const paseoAppExe = join(appsDir, "Paseo.app", "Contents", "MacOS", "Paseo");
@@ -390,15 +468,17 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
         : "";
   if (realHost === "") return;
 
-  const hexuBinary = readFileSync(process.env.HEXU_BINARY ?? join(import.meta.dirname, "..", "builds", `hexu-${realHost}`));
-  const makeMockPaseo = (ver: string) =>
+  const binaryPath = process.env.HEXU_BINARY ?? join(import.meta.dirname, "..", "builds", `hexu-${realHost}`);
+  if (!existsSync(binaryPath)) return;
+  const hexuBinary = readFileSync(binaryPath);
+  const makeMockServer = (ver: string, innerBin = "hexu-server") =>
     [
       "#!/bin/sh",
       'case "$1" in --unpack=*) ;; *) exit 1 ;; esac',
       'mkdir "${1#--unpack=}" && cd "${1#--unpack=}" || exit 1',
-      `printf '#!/bin/sh\\necho hexud-${ver}\\n' > hexud`,
-      "chmod 755 hexud",
-      'printf \'{"version":"0.23.0"}\' > package.json',
+      `printf '#!/bin/sh\\necho ${innerBin}-${ver}\\n' > ${innerBin}`,
+      `chmod 755 ${innerBin}`,
+      'printf \'{"version":"0.23.2"}\' > package.json',
       "mkdir -p plugins/sortie plugins/alias",
       'printf \'{"id":"sortie"}\' > plugins/sortie/paseo-plugin.json',
       `printf 'sortie-${ver}\\n' > plugins/sortie/index.server.ts`,
@@ -440,13 +520,10 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   };
 
   reset();
-  const assetsV1: Record<string, Buffer | string> = {
-    [`hexu-${realHost}`]: hexuBinary,
-    [`hexud-${realHost}`]: makeMockPaseo("v1"),
-  };
-  if (realHost === "linux-x64") assetsV1["hexu-ui-linux-x64"] = mockLinuxUi;
-  if (IS_MAC) assetsV1[DMG] = image("v1");
-  release("v0.23.0-hexu-1", assetsV1);
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { [`hexu-${realHost}`]: hexuBinary });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [`hexu-server-${realHost}`]: makeMockServer("v1") });
+  if (realHost === "linux-x64") releaseIn(UI_REPO, "hexu-ui-v1.1.14", { "hexu-ui-linux-x64": mockLinuxUi });
+  if (IS_MAC) releaseIn(UI_REPO, "hexu-ui-v1.1.14", { [DMG]: image("v1") });
 
   // 1. Existing regular Paseo installation: every existing file stays byte-for-byte untouched.
   const existingHome = mkdtempSync(join(root, "real-existing-"));
@@ -504,34 +581,25 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   assert.equal(existsSync(join(freshHome, ".paseo", "config.json")), true);
 
   // 3. Already hexu-seeded home: subsequent release updates bundled plugins normally.
-  const assetsV2: Record<string, Buffer | string> = {
-    [`hexu-${realHost}`]: hexuBinary,
-    [`hexud-${realHost}`]: makeMockPaseo("v2"),
-  };
-  if (realHost === "linux-x64") assetsV2["hexu-ui-linux-x64"] = mockLinuxUi;
-  if (IS_MAC) assetsV2[DMG] = image("v2");
-  release("v0.23.0-hexu-2", assetsV2);
-
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.2-2", { [`hexu-server-${realHost}`]: makeMockServer("v2") });
   const updateDone = await runRealInstallSh(freshHome);
   assert.equal(updateDone.status, 0, updateDone.output);
   assert.equal(readFileSync(join(freshHome, ".paseo", "plugins", "sortie", "index.server.ts"), "utf8"), "sortie-v2\n");
 
-  // Independent releases must also preserve an existing regular Paseo installation.
+  // 4. Independent split-repo releases with API enabled and legacy hexud fallback.
   reset(true);
-  release("v0.23.2-hexu-1", {
-    [`hexud-${realHost}`]: makeMockPaseo("v3"),
-    [`hexu-${realHost}`]: "#!/bin/sh\nexit 1\n",
-  });
-  release("hexu-v1.0.0", { [`hexu-${realHost}`]: hexuBinary }, { makeLatest: false });
-  release("hexu-v1.0.1", { "hexu-windows-x64.exe": "other host" }, { makeLatest: false });
-  release("hexu-v2.0.0", { [`hexu-${realHost}`]: "draft" }, { makeLatest: false, draft: true });
-  release("hexu-ui-v1.0.0", IS_MAC ? { [DMG]: image("1.0.0") } : { "hexu-ui-linux-x64": mockLinuxUi }, { makeLatest: false });
+  releaseIn(CLI_REPO, "hexu-v1.0.0", { [`hexu-${realHost}`]: hexuBinary });
+  releaseIn(CLI_REPO, "hexu-v1.0.1", { "hexu-windows-x64.exe": "other host" }, { makeLatest: false });
+  releaseIn(CLI_REPO, "hexu-v2.0.0", { [`hexu-${realHost}`]: "draft" }, { makeLatest: false, draft: true });
+  releaseIn(SERVER_REPO, "v0.23.2-hexu-1", { [`hexud-${realHost}`]: makeMockServer("v3", "hexud") });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.0", IS_MAC ? { [DMG]: image("1.0.0") } : { "hexu-ui-linux-x64": mockLinuxUi });
   const split = await runRealInstallSh(existingHome);
   assert.equal(split.status, 0, split.output);
   assert.match(split.output, /Downloading hexu-.* from hexu-v1\.0\.0/);
   const opt = join(split.prefix, "opt", "hexu");
   assert.equal(readFileSync(join(opt, "current", ".hexu-tag"), "utf8").trim(), "v0.23.2-hexu-1");
-  const uiTag = IS_MAC ? JSON.parse(readFileSync(join(opt, "hexu-ui-macos.json"), "utf8")).tag
+  const uiTag = IS_MAC
+    ? JSON.parse(readFileSync(join(opt, "hexu-ui-macos.json"), "utf8")).tag
     : readFileSync(join(opt, "current", ".hexu-ui-tag"), "utf8").trim();
   assert.equal(uiTag, "hexu-ui-v1.0.0");
   assert.deepEqual(readFileSync(existingBin), origBin);

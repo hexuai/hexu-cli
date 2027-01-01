@@ -25,8 +25,8 @@ Build and test from a checkout using `gust` (or plain `cargo`):
 ```sh
 git clone https://github.com/maci0/hexu-cli.git
 cd hexu-cli
-HOME=/home/maci gust cargo test --locked -j 64
-HOME=/home/maci gust cargo build --release --locked --bin hexu -j 64
+gust cargo test --locked -j 64
+gust cargo build --release --locked --bin hexu -j 64
 ```
 
 ## Components
