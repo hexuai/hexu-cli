@@ -732,7 +732,10 @@ fn commands_follow_the_installed_cli_and_honor_an_explicit_prefix() {
     let override_prefix = root.path().join("override");
     assert_eq!(reported_prefix(&program, &override_prefix), override_prefix);
     let removed = data(run(&program, empty, &["remove", "--json"]));
-    assert_eq!(removed["path"], json!(prefix.join("opt/hexu")));
+    assert_eq!(
+        Path::new(removed["path"].as_str().unwrap()),
+        prefix.join("opt").join("hexu")
+    );
     assert_eq!(removed["changed"], true);
     assert_eq!(reported_prefix(&program, empty), prefix);
     let portable_bin = root.path().join("portable/bin");
