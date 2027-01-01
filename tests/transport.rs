@@ -39,6 +39,9 @@ fn send(socket: &mut Socket, msg: Value) {
         .unwrap();
 }
 fn daemon(listener: TcpListener) -> Socket {
+    handshake(listener, true)
+}
+fn handshake(listener: TcpListener, readonly: bool) -> Socket {
     let (stream, _) = listener.accept().unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -48,7 +51,7 @@ fn daemon(listener: TcpListener) -> Socket {
     assert_eq!(hello["type"], "hello");
     assert_eq!(
         hello["sessionPermissions"],
-        json!(["workspace.read", "daemon.read"])
+        if readonly { json!(["workspace.read", "daemon.read"]) } else { Value::Null }
     );
     assert_eq!(hello["protocolVersion"], 1);
     send(
@@ -715,4 +718,97 @@ fn term_kill_passes_workspace_filter_when_resolving_a_label() {
         .unwrap();
     server.join().unwrap();
     assert_eq!(json_output(out)["killed"], true);
+}
+
+#[test]
+fn headless_streams_new_and_resumed_turns() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    for (resume, status, code) in [
+        (false, "idle", 0),
+        (true, "idle", 0),
+        (true, "error", 11),
+        (true, "permission", 13),
+        (true, "timeout", 6),
+        (true, "missing", 3),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&listener);
+        let server = thread::spawn(move || {
+            let mut ws = handshake(listener, false);
+            let req = &receive(&mut ws)["message"];
+            if resume {
+                assert_eq!(req["type"], "fetch_agent_request");
+                assert_eq!(req["agentId"], "test");
+                let agent = if status == "missing" {
+                    Value::Null
+                } else {
+                    json!({"id":"test-agent"})
+                };
+                send(&mut ws, json!({"type":"fetch_agent_response","payload":{
+                    "requestId":req["requestId"],"agent":agent
+                }}));
+                if status == "missing" {
+                    assert!(ws.read().unwrap().is_close());
+                    return;
+                }
+            } else {
+                assert_eq!(req["type"], "create_agent_request");
+                assert_eq!(req["config"]["provider"], "test-provider");
+                send(&mut ws, json!({"type":"status","payload":{
+                    "requestId":req["requestId"],"status":"agent_created","agentId":"test-agent"
+                }}));
+            }
+            let req = &receive(&mut ws)["message"];
+            assert_eq!(req["type"], "agent.timeline.set_subscription.request");
+            assert_eq!(req["agentIds"], json!(["test-agent"]));
+            send(&mut ws, json!({"type":"agent.timeline.set_subscription.response","payload":{
+                "requestId":req["requestId"],"agentIds":req["agentIds"]
+            }}));
+            let req = &receive(&mut ws)["message"];
+            assert_eq!(req["type"], "send_agent_message_request");
+            assert_eq!(req["agentId"], "test-agent");
+            assert_eq!(req["text"], "line one\nline two\n");
+            for agent in ["unrelated", "test-agent"] {
+                send(&mut ws, json!({"type":"agent_stream","payload":{
+                    "agentId":agent,"event":{"text":"a\nb"}
+                }}));
+            }
+            send(&mut ws, json!({"type":"send_agent_message_response","payload":{
+                "requestId":req["requestId"],"accepted":true
+            }}));
+            let req = &receive(&mut ws)["message"];
+            assert_eq!(req["type"], "wait_for_finish_request");
+            assert_eq!(req["agentId"], "test-agent");
+            send(&mut ws, json!({"type":"wait_for_finish_response","payload":{
+                "requestId":req["requestId"],"status":status,"lastMessage":"a\nb"
+            }}));
+        });
+        let mut child = isolated(&tmp)
+            .args(["headless", "--host", &url])
+            .args(if resume { ["--resume", "test"] } else { ["--provider", "test-provider"] })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn().unwrap();
+        child.stdin.take().unwrap().write_all(b"line one\nline two\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        server.join().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        if status == "missing" {
+            assert!(out.stdout.is_empty());
+            continue;
+        }
+        let output = String::from_utf8(out.stdout).unwrap();
+        assert!(output.ends_with('\n'));
+        let rows: Vec<Value> = output.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(rows.len(), 3, "{output}");
+        assert_eq!(rows[0], json!({"type":"session","resumed":resume,"agent_id":"test-agent"}));
+        assert_eq!(rows[1]["type"], "event");
+        assert_eq!(rows[1]["payload"]["event"]["text"], "a\nb");
+        assert_eq!(rows[2]["status"], status);
+        assert_eq!(rows[2]["type"], "result");
+    }
 }

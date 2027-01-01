@@ -332,7 +332,7 @@ fn invalid_daemon_subprocess_output_points_to_doctor() {
 fn config_round_trip_preserves_other_values() {
     let f = Fixture::new();
     let first = f.data(&["config"]);
-    assert_eq!(first["items"].as_array().unwrap().len(), 17);
+    assert_eq!(first["items"].as_array().unwrap().len(), 18);
     assert_eq!(first["path"], json!(f.path(".hexu").join("config.json")));
     for (k, v) in [
         ("memory", "2G"),
@@ -340,6 +340,7 @@ fn config_round_trip_preserves_other_values() {
         ("tasks", "200"),
         ("swap", "0"),
         ("sandbox", "none"),
+        ("update-channel", "nightly"),
     ] {
         assert_eq!(f.data(&["config", "set", k, v])["changed"], true);
         assert_eq!(f.data(&["config", "set", k, v])["changed"], false);
@@ -347,10 +348,12 @@ fn config_round_trip_preserves_other_values() {
     }
     f.fails(&["config", "set", "workspace-cpu", "0"], 2, "usage");
     f.fails(&["config", "set", "cache-mount", "bad"], 2, "usage");
+    f.fails(&["config", "set", "update-channel", "beta"], 2, "usage");
     let file = f.path(".hexu/config.json");
     #[cfg(unix)]
     private(&file);
     assert_eq!(f.data(&["config", "unset", "memory"])["value"], "80%");
+    assert_eq!(f.data(&["config", "unset", "update-channel"])["value"], "stable");
     assert_eq!(f.data(&["settings", "get", "tasks"])["value"], "200");
     fs::write(&file, "{").unwrap();
     f.fails(&["config", "list"], 8, "parse");

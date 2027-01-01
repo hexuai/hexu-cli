@@ -1,6 +1,14 @@
 use super::*;
 static SETTINGS: LazyLock<Vec<Json>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("settings.json")).unwrap());
+    LazyLock::new(|| {
+        let mut defs: Vec<Json> = serde_json::from_str(include_str!("settings.json")).unwrap();
+        defs.push(json!({
+            "name": channel::KEY,
+            "default": "stable",
+            "description": "stable or nightly (includes prereleases)"
+        }));
+        defs
+    });
 pub fn definition(key: &str) -> Option<&'static Json> {
     SETTINGS.iter().find(|j| j["name"] == key)
 }
@@ -139,6 +147,7 @@ fn valid(k: &str, v: &str) -> bool {
             v,
             "none" | "auto" | "cgroup" | "job" | "systemd" | "process-group"
         ),
+        channel::KEY => channel::Channel::parse(v).is_some(),
         "ugit" => matches!(v, "true" | "false" | "auto"),
         "worktrees-root" => !v.is_empty() && !v.contains('\0'),
         _ if v == "none" => true,
@@ -349,7 +358,9 @@ pub fn config(c: &Cli, p: &Paths) -> Result {
                 data.as_object_mut().unwrap().shift_remove(k);
             }
             files::save(&path(), &data)?;
-            c.note(if k.ends_with("-mount"){"hexu stop closes agents and terminals. Run hexu stop followed by hexu start to apply mounts to all workers"}else{"a running daemon keeps its limits until: hexu restart"})
+            if k != channel::KEY {
+                c.note(if k.ends_with("-mount"){"hexu stop closes agents and terminals. Run hexu stop followed by hexu start to apply mounts to all workers"}else{"a running daemon keeps its limits until: hexu restart"})
+            }
         }
         diff
     };
@@ -362,7 +373,7 @@ mod tests {
     use super::*;
     #[test]
     fn validation() {
-        assert_eq!(SETTINGS.len(), 17);
+        assert_eq!(SETTINGS.len(), 18);
         for def in SETTINGS.iter() {
             assert!(valid(def.s("name"), def.s("default")))
         }
