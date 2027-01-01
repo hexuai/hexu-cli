@@ -3985,16 +3985,16 @@
       "description": "The hexud daemon command failed."
     },
     {
-      "kind": "permission",
-      "exit_code": 13,
-      "retryable": false,
-      "description": "The agent is waiting for permission or input."
-    },
-    {
       "kind": "locked",
       "exit_code": 12,
       "retryable": true,
       "description": "Another hexu is changing the installation."
+    },
+    {
+      "kind": "permission",
+      "exit_code": 13,
+      "retryable": false,
+      "description": "The agent is waiting for permission or input."
     }
   ]
 }
