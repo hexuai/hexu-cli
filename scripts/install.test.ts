@@ -450,7 +450,7 @@ test("keeps the old app if the new one is damaged or does not start", async () =
   assert.equal(done.status, 1);
   assert.equal(done.version, "old");
   assert.equal(done.record, undefined);
-  assert.equal(done.calls, "v1-1 install \n");
+  assert.equal(done.calls, "v1-1 install --output\n");
 });
 
 test("does not take a server error for a missing file", async () => {
