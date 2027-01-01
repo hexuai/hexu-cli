@@ -222,6 +222,7 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         );
     }
     if c.command == "plugin list" {
+        let plugins_enabled = cfg["pluginsEnabled"] == true;
         let mut items = vec![];
         let mut lines = vec![];
         for (id, entry) in cfg["plugins"].as_object().into_iter().flatten() {
@@ -237,11 +238,13 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             items.push(json!({"id":id,"enabled":enabled,"path":path,"source":info["source"],"relativePath":info["relativePath"],"linked":info.yes("linked")}));
         }
         return c.emit(
-            json!({"plugins":items}),
+            json!({"plugins":items,"pluginsEnabled":plugins_enabled}),
             if lines.is_empty() {
                 "no configured plugins".into()
-            } else {
+            } else if plugins_enabled {
                 term::columns(lines)
+            } else {
+                format!("The plugin system is disabled in this daemon home.\n\n{}", term::columns(lines))
             },
         );
     }
@@ -311,6 +314,9 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         return Err(error("conflict", "installation changed during operation"));
     }
     let configured = &cfg["plugins"][id];
+    let could_be_running = cfg["pluginsEnabled"] == true
+        && !configured.is_null()
+        && configured["enabled"] != false;
     let moved = old["path"].as_str().map(place) != configured["path"].as_str().map(place);
     if !configured.is_null() && (old["id"] != id || moved || stage) {
         return Err(error("conflict", "plugin ID is already configured"));
@@ -387,13 +393,22 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
     } else {
         "installed"
     };
-    if update && old["path"].as_str().map(place).as_deref() == Some(path.as_path())
-        && cfg["pluginsEnabled"] == true
-        && cfg["plugins"][id]["enabled"] != false
-    {
-        c.note(format!("to apply the update on a running daemon, use hexu plugin reload {id} with the same daemon home"));
+    if remove {
+        if could_be_running {
+            c.note("if the plugin is still loaded, restart the daemon for this home to unload it");
+        }
     } else if !stage {
-        c.note("a running daemon picks up the change at its next start: hexu restart");
+        let plugins_enabled = cfg["pluginsEnabled"] == true;
+        let enabled = cfg["plugins"][id]["enabled"] != false;
+        if !plugins_enabled {
+            c.note("the plugin system is disabled in this daemon home; open Settings → Plugins to enable it");
+        } else if !enabled {
+            c.note(format!("the plugin is disabled; to start it on a running daemon, run hexu plugin enable {id} for this home"));
+        } else if update && old["path"].as_str().map(place).as_deref() == Some(path.as_path()) {
+            c.note(format!("to apply the update on a running daemon, use hexu plugin reload {id} with the same daemon home"));
+        } else {
+            c.note("if the daemon is running, restart it for this home to apply the change");
+        }
     }
     c.emit(
         json!({"id":id,"path":path,"linked":linked,"enablePlugins":enable_plugins}),

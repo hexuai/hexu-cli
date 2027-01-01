@@ -698,6 +698,42 @@ fn commands_follow_the_installed_cli_and_honor_an_explicit_prefix() {
     assert_eq!(reported_prefix(&portable, empty), root.path().join(".local"));
 }
 
+#[test]
+fn plugin_output_distinguishes_configuration_from_activation() {
+    let f = Fixture::new();
+    f.put("notes/paseo-plugin.json", r#"{"id":"notes","name":"Notes"}"#);
+    f.put("notes/index.server.ts", "export default function () {};");
+    let add = f.run(&["plugin", "add", "./notes"]);
+    assert!(add.status.success(), "{add:?}");
+    let guidance = String::from_utf8(add.stderr).unwrap();
+    assert!(guidance.contains("plugin system is disabled"), "{guidance}");
+    assert!(!guidance.contains("restart"), "{guidance}");
+    let list = f.data(&["plugin", "list"]);
+    assert_eq!(list["pluginsEnabled"], false);
+    assert_eq!(list["plugins"][0]["enabled"], false);
+
+    let config_path = f.path("test home/config.json");
+    let mut config = serde_json::from_str::<Value>(&read(&config_path)).unwrap();
+    config["pluginsEnabled"] = json!(true);
+    fs::write(&config_path, config.to_string()).unwrap();
+    let update = f.run(&["plugin", "update", "notes"]);
+    assert!(update.status.success(), "{update:?}");
+    let guidance = String::from_utf8(update.stderr).unwrap();
+    assert!(guidance.contains("hexu plugin enable notes"), "{guidance}");
+    assert!(!guidance.contains("restart"), "{guidance}");
+
+    f.data(&["plugin", "add", "./notes", "--enable"]);
+    let update = f.run(&["plugin", "update", "notes"]);
+    assert!(update.status.success(), "{update:?}");
+    let guidance = String::from_utf8(update.stderr).unwrap();
+    assert!(guidance.contains("hexu plugin reload notes"), "{guidance}");
+    assert!(!guidance.contains("restart"), "{guidance}");
+
+    let settings = f.put("test home/plugin-settings/notes/display.json", r#"{"enabled":true}"#);
+    f.data(&["plugin", "remove", "notes"]);
+    assert_eq!(read(settings), r#"{"enabled":true}"#);
+}
+
 #[cfg(unix)]
 #[test]
 fn pair_forwards_exact_arguments_and_exit_status() {

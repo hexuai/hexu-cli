@@ -2006,7 +2006,7 @@
         "plugin ls",
         "plugins list"
       ],
-      "description": "List configured plugins and external plugin sources.",
+      "description": "List plugin settings and external sources from the daemon home. Shows whether the plugin system is enabled in the saved config.",
       "effects": "read_only",
       "mutating": false,
       "args": [
@@ -2027,6 +2027,11 @@
       "cardinality": "single",
       "output_fields": [
         {
+          "name": "pluginsEnabled",
+          "type": "boolean",
+          "description": "whether the plugin system is enabled in the saved config"
+        },
+        {
           "name": "plugins",
           "type": "array",
           "items": {
@@ -2038,7 +2043,8 @@
               },
               {
                 "name": "enabled",
-                "type": "boolean"
+                "type": "boolean",
+                "description": "whether this plugin is enabled in the saved config"
               },
               {
                 "name": "path",
