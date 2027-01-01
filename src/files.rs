@@ -121,7 +121,8 @@ pub fn symlink(target: &Path, p: &Path) -> Result {
     sync_dir(parent);
     Ok(())
 }
-pub fn replace(staged: &Path, target: &Path, _running: bool) -> Result {
+/// Puts the program `staged` in place of `target`, which may run.
+pub fn replace(staged: &Path, target: &Path) -> Result {
     mode(staged, 0o755)?;
     OpenOptions::new()
         .read(true)
@@ -130,67 +131,118 @@ pub fn replace(staged: &Path, target: &Path, _running: bool) -> Result {
         .sync_all()?;
     #[cfg(windows)]
     {
-        recover_executable(target)?;
-        let old = old_executable(target);
-        let ready = staged.with_extension("ready.exe");
-        rename_scanned(staged, &ready)?;
-        // Windows cannot replace a running executable in a single rename.
-        if target.try_exists()? {
-            if old.try_exists()? {
-                fs::remove_file(&old)?;
-            }
-            rename_scanned(target, &old)?;
-        }
-        if let Err(error) = rename_scanned(&ready, target) {
-            if let Err(restore) = recover_executable(target) {
-                return Err(super::error(
-                    "io",
-                    format!("{error}; could not restore {}: {restore}", old.display()),
-                ));
-            }
-            return Err(error.into());
-        }
-        if !_running
-            && let Err(error) = fs::remove_file(&old)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            warn(format!("could not remove {}: {error}", old.display()));
-        }
+        swap(staged, target)?;
+        sweep_executable(target);
     }
     #[cfg(unix)]
     fs::rename(staged, target)?;
     sync_dir(target.parent().unwrap());
     Ok(())
 }
+
+/// Windows neither overwrites nor deletes the only name of a running program. It does replace one of
+/// several names, so the old program gets a second one first and `target` always names a whole program.
 #[cfg(windows)]
-fn old_executable(target: &Path) -> PathBuf {
-    let mut old = target.as_os_str().to_owned();
-    old.push(".old");
-    old.into()
+fn swap(staged: &Path, target: &Path) -> io::Result<()> {
+    recover_executable(target)?;
+    if !target.try_exists()? {
+        return rename_scanned(staged, target);
+    }
+    let aside = set_aside(target)
+        .skip(1)
+        .find(|old| !old.exists() || fs::remove_file(old).is_ok())
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "too many old versions of {} still run",
+                target.display()
+            ))
+        })?;
+    if fs::hard_link(target, &aside).is_ok() {
+        return rename_scanned(staged, target).inspect_err(|_| {
+            let _ = fs::remove_file(&aside);
+        });
+    }
+    // FAT has no second names. If this process ends between the two renames, `recover_executable`
+    // of the next update or start of hexu-ui brings the old program back.
+    rename_scanned(target, &aside)?;
+    rename_scanned(staged, target).map_err(|error| match rename_scanned(&aside, target) {
+        Ok(()) => error,
+        Err(restore) => io::Error::other(format!(
+            "{error}; could not restore {}: {restore}",
+            aside.display()
+        )),
+    })
 }
 
+/// The names of replaced programs, which stay until the last process that runs them ends. hexu up to
+/// 1.1.10 used the first one. hexu-ui uses the others too (`set_aside` in its `releases.rs`).
+#[cfg(windows)]
+fn set_aside(target: &Path) -> impl Iterator<Item = PathBuf> {
+    let name = target
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    std::iter::once(format!("{name}.old"))
+        .chain((0..10).map(move |n| format!(".{name}.{n}.old")))
+        .map(move |old| target.with_file_name(old))
+}
+
+/// Brings back the latest replaced program if an interrupted update left none at `target`.
 #[cfg(windows)]
 pub fn recover_executable(target: &Path) -> io::Result<()> {
-    let old = old_executable(target);
-    if !target.try_exists()? && old.try_exists()? {
-        rename_scanned(&old, target)?;
+    if target.try_exists()? {
+        return Ok(());
     }
-    Ok(())
+    let latest = set_aside(target)
+        .filter_map(|old| Some((old.metadata().ok()?.modified().ok()?, old)))
+        .max();
+    match latest {
+        Some((_, old)) => rename_scanned(&old, target),
+        None => Ok(()),
+    }
+}
+
+/// Deletes the replaced programs that no process runs any more.
+#[cfg(windows)]
+pub fn sweep_executable(target: &Path) {
+    if target.is_file() {
+        for old in set_aside(target) {
+            let _ = fs::remove_file(old);
+        }
+    }
+}
+
+/// Whether a virus scanner or a process that is ending may hold a file, which passes in a moment.
+#[cfg(windows)]
+fn is_held(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
 #[cfg(windows)]
-fn rename_scanned(from: &Path, to: &Path) -> io::Result<()> {
+fn until_free<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        match fs::rename(from, to) {
-            Err(err)
-                if matches!(err.raw_os_error(), Some(5 | 32 | 33)) && Instant::now() < deadline =>
-            {
+        match attempt() {
+            Err(error) if is_held(&error) && Instant::now() < deadline => {
                 thread::sleep(Duration::from_millis(100));
             }
             result => return result,
         }
     }
+}
+
+#[cfg(windows)]
+fn rename_scanned(from: &Path, to: &Path) -> io::Result<()> {
+    until_free(|| fs::rename(from, to))
+}
+
+/// Starts a program that may have been written just now.
+pub fn spawn(command: &mut Command) -> io::Result<process::Child> {
+    #[cfg(windows)]
+    return until_free(|| command.spawn());
+    #[cfg(not(windows))]
+    command.spawn()
 }
 
 /// Whether a process runs the program at `p`, also one that hides what it runs. The system refuses to
@@ -381,11 +433,11 @@ pub fn background(command: &mut Command, seconds: u64) -> io::Result<process::Ou
 }
 
 pub fn run(command: &mut Command, seconds: u64) -> io::Result<process::Output> {
-    let mut child = command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    let mut child = spawn(command)?;
     let drain = |mut pipe: Box<dyn Read + Send>| {
         thread::spawn(move || {
             let mut data = vec![];
@@ -472,6 +524,134 @@ mod tests {
                 Err(Error { kind: "locked", .. })
             ));
             println!("competing lock rejected");
+        }
+    }
+
+    #[cfg(windows)]
+    mod windows {
+        use super::*;
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        /// A program that runs until its input closes.
+        fn program(dir: &Path) -> PathBuf {
+            let target = dir.join("app.exe");
+            fs::copy(var("ComSpec").unwrap(), &target).unwrap();
+            target
+        }
+        fn start(target: &Path) -> process::Child {
+            Command::new(target)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        }
+        fn stop(mut child: process::Child) {
+            drop(child.stdin.take());
+            child.wait().unwrap();
+        }
+        fn olds(target: &Path) -> Vec<PathBuf> {
+            set_aside(target).filter(|p| p.exists()).collect()
+        }
+        fn staged(dir: &Path, body: &str) -> PathBuf {
+            let staged = dir.join("staged.exe");
+            fs::write(&staged, body).unwrap();
+            staged
+        }
+
+        #[test]
+        fn a_running_program_is_replaced_again_and_again_and_swept_once_it_ends() {
+            let dir = tempfile::tempdir().unwrap();
+            let target = program(dir.path());
+            let bytes = fs::read(&target).unwrap();
+            let mut running = vec![];
+            for count in 1..=3 {
+                running.push(start(&target));
+                let next = dir.path().join("next.exe");
+                fs::write(&next, &bytes).unwrap();
+                replace(&next, &target).unwrap();
+                assert_eq!(olds(&target).len(), count);
+            }
+            assert!(running.iter_mut().all(|c| c.try_wait().unwrap().is_none()));
+            running.into_iter().for_each(stop);
+            replace(&staged(dir.path(), "new"), &target).unwrap();
+            assert_eq!(read(&target).unwrap(), "new");
+            assert_eq!(list(dir.path()), [target]);
+        }
+
+        #[test]
+        fn a_running_program_never_lacks_its_name() {
+            let dir = tempfile::tempdir().unwrap();
+            let target = program(dir.path());
+            let running = start(&target);
+            let done = AtomicBool::new(false);
+            thread::scope(|s| {
+                let watch = s.spawn(|| {
+                    let (mut looks, mut missing) = (0u32, 0u32);
+                    while !done.load(Ordering::Relaxed) {
+                        looks += 1;
+                        let found = target.symlink_metadata();
+                        missing += u32::from(found.is_err_and(|e| e.kind() == io::ErrorKind::NotFound));
+                    }
+                    (looks, missing)
+                });
+                for n in 0..200 {
+                    replace(&staged(dir.path(), &n.to_string()), &target).unwrap();
+                }
+                done.store(true, Ordering::Relaxed);
+                let (looks, missing) = watch.join().unwrap();
+                assert!(looks > 1000, "{looks} looks");
+                assert_eq!(missing, 0, "of {looks} looks");
+            });
+            stop(running);
+        }
+
+        #[test]
+        fn an_interrupted_update_goes_back_to_the_latest_program() {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("app.exe");
+            for (name, body, age) in [("app.exe.old", "1", 30), (".app.exe.0.old", "3", 10), (".app.exe.1.old", "2", 20)] {
+                let old = dir.path().join(name);
+                fs::write(&old, body).unwrap();
+                let then = std::time::SystemTime::now() - Duration::from_secs(age);
+                OpenOptions::new().write(true).open(&old).unwrap().set_modified(then).unwrap();
+            }
+            recover_executable(&target).unwrap();
+            assert_eq!(read(&target).unwrap(), "3");
+            sweep_executable(&target);
+            assert_eq!(list(dir.path()), [target.clone()]);
+
+            // One that ends after the second name was made has lost nothing.
+            fs::hard_link(&target, dir.path().join(".app.exe.0.old")).unwrap();
+            recover_executable(&target).unwrap();
+            replace(&staged(dir.path(), "4"), &target).unwrap();
+            assert_eq!(read(&target).unwrap(), "4");
+            assert_eq!(list(dir.path()), [target]);
+        }
+
+        #[test]
+        fn a_scanner_delays_an_update_and_a_lasting_lock_leaves_the_program() {
+            let dir = tempfile::tempdir().unwrap();
+            let target = dir.path().join("app.exe");
+            fs::write(&target, "old").unwrap();
+            let hold = || {
+                // Without sharing, like a scanner.
+                OpenOptions::new().read(true).share_mode(1).open(&target).unwrap()
+            };
+            let held = hold();
+            let scanner = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(600));
+                drop(held);
+            });
+            replace(&staged(dir.path(), "new"), &target).unwrap();
+            scanner.join().unwrap();
+            assert_eq!(read(&target).unwrap(), "new");
+
+            let held = hold();
+            let error = replace(&staged(dir.path(), "newer"), &target).unwrap_err();
+            assert_eq!(read(&target).unwrap(), "new", "{}", error.message);
+            assert!(olds(&target).is_empty());
+            drop(held);
         }
     }
 

@@ -617,7 +617,7 @@ fn self_update(c: &Cli, p: &Paths, exe: &Path, tag: &str, net: Net) -> Result<bo
         ));
     }
     versions::keep(p, versions::HEXU, VERSION, exe)?;
-    files::replace(&staged, exe, true)?;
+    files::replace(&staged, exe)?;
     if let Err(e) = versions::probe(exe, Some(tag)) {
         return Err(undo_hexu(p, exe, tag, &e));
     }
@@ -644,7 +644,11 @@ fn undo_hexu(p: &Paths, exe: &Path, tag: &str, reason: &str) -> Error {
                 e.message
             ),
         )
-        .hint("install hexu again with install.sh"),
+        .hint(if cfg!(windows) {
+            "install hexu again with hexu-installer-windows-x64.exe"
+        } else {
+            "install hexu again with install.sh"
+        }),
     }
 }
 /// `hexu rollback --only hexu`
@@ -764,12 +768,12 @@ fn ui_helper(program: &Path, dir: Option<&Path>, image: bool) -> bool {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    cmd.status().is_ok_and(|s| s.success())
-        || image
-            && cmd
-                .env("APPIMAGE_EXTRACT_AND_RUN", "1")
-                .status()
-                .is_ok_and(|s| s.success())
+    let starts = |cmd: &mut Command| {
+        files::spawn(cmd)
+            .and_then(|mut child| child.wait())
+            .is_ok_and(|s| s.success())
+    };
+    starts(&mut cmd) || image && starts(cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1"))
 }
 fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Result<bool> {
     let (name, stored) = ui_asset(image).ok_or_else(|| {
@@ -780,10 +784,6 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
     })?;
     #[cfg(target_os = "macos")]
     mac::recover(p)?;
-    #[cfg(windows)]
-    for dir in p.release().into_iter().chain([p.opt.join("hexu-ui")]) {
-        files::recover_executable(&dir.join("hexu-ui.exe"))?;
-    }
     let ui = installed_ui(p);
     if cfg!(target_os = "macos") && !required && ui.is_none() {
         c.note("install the macOS desktop client with: hexu update --only hexu-ui");
@@ -833,6 +833,19 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
     versions::prune(p, versions::UI, tag);
     Ok(true)
 }
+/// Undoes an update that ended halfway, and deletes the programs that earlier updates replaced.
+#[cfg(windows)]
+fn repair(p: &Paths) -> Result {
+    let desktop = p.release().into_iter().chain([p.opt.join("hexu-ui")]);
+    for program in desktop
+        .map(|dir| dir.join("hexu-ui.exe"))
+        .chain([p.bin.join("hexu.exe")])
+    {
+        files::recover_executable(&program)?;
+        files::sweep_executable(&program);
+    }
+    Ok(())
+}
 /// Keeps the present hexu-ui before the release `tag` takes its place, and has hexu-ui go back to it if the
 /// new one ends before it has shown a window.
 fn keep_ui(p: &Paths, ui: &Ui, tag: &str) -> Result {
@@ -858,8 +871,7 @@ fn place_ui(
     tag: &str,
 ) -> Result {
     let dir = path.parent().unwrap();
-    // On Windows the present one may run, and leaves when it ends.
-    files::replace(staged, path, true)?;
+    files::replace(staged, path)?;
     if !external {
         if !cfg!(windows) {
             ui_helper(path, Some(dir), image);
@@ -1379,6 +1391,8 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         }
     }
     let _lock = p.lock()?;
+    #[cfg(windows)]
+    repair(p)?;
     let preserve = plugins::preserve(&p.home);
     let (paseo_changed, hexu_ui_changed) = if server {
         install(c, p, &tags, image, ui)?
