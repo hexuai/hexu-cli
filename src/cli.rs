@@ -578,6 +578,20 @@ mod tests {
         Ok(cli)
     }
     #[test]
+    fn parses_live_plugin_actions_and_repository_aliases() {
+        for action in ["reload", "enable", "disable"] {
+            let cli = parse(&["plugin", action, "community-plugin", "--host", "localhost:6768"])
+                .unwrap();
+            assert_eq!(cli.command, format!("plugin {action}"));
+            assert_eq!(cli.arg("id"), "community-plugin");
+            assert_eq!(cli.get("host"), Some("localhost:6768"));
+            assert!(parse(&["plugin", action]).is_err());
+        }
+        assert_eq!(parse(&["plugin", "install", "."]).unwrap().command, "plugin add");
+        assert_eq!(parse(&["plugin", "ls"]).unwrap().command, "plugin list");
+    }
+
+    #[test]
     fn forwarded_command_owns_all_trailing_options() {
         for start in [
             ["term", "run", "--label", "build"],
