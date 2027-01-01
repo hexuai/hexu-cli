@@ -39,7 +39,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           repository: maci0/hexu-paseo
-          path: ../hexu-paseo
+          ref: 0.23.2-tp
+          path: .deps/hexu-paseo
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: matrix.host == 'linux-x64'
@@ -67,7 +68,7 @@ jobs:
       - name: Test Linux x64
         if: matrix.host == 'linux-x64'
         env:
-          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+          HEXU_PASEO_DIR: ${{ github.workspace }}/.deps/hexu-paseo
         run: |
           cargo test --locked
           cargo test --manifest-path installer/Cargo.toml --locked
@@ -78,7 +79,7 @@ jobs:
       - name: Cross-check Windows x64 (CLI + installer)
         if: matrix.host == 'windows-x64'
         env:
-          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+          HEXU_PASEO_DIR: ${{ github.workspace }}/.deps/hexu-paseo
         run: |
           cargo xwin test --locked --no-run --target x86_64-pc-windows-msvc
           cargo xwin check --manifest-path installer/Cargo.toml --locked --bins --target x86_64-pc-windows-msvc
@@ -106,7 +107,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           repository: maci0/hexu-paseo
-          path: ../hexu-paseo
+          ref: 0.23.2-tp
+          path: .deps/hexu-paseo
           persist-credentials: false
       - uses: ./.github/actions/macos-cross
         with:
@@ -123,5 +125,5 @@ jobs:
           printf 'CARGO_TARGET_DIR=%s\n' "$dir" >> "$GITHUB_ENV"
       - name: Compile macOS tests
         env:
-          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+          HEXU_PASEO_DIR: ${{ github.workspace }}/.deps/hexu-paseo
         run: bash scripts/macos-cross-build.sh hexu "$TARGET" check

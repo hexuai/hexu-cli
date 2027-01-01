@@ -33,7 +33,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           repository: maci0/hexu-paseo
-          path: ../hexu-paseo
+          ref: 0.23.2-tp
+          path: .deps/hexu-paseo
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: matrix.host == 'linux-x64'
@@ -84,7 +85,7 @@ jobs:
         shell: bash
         env:
           HOST_NAME: ${{ matrix.host }}
-          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+          HEXU_PASEO_DIR: ${{ github.workspace }}/.deps/hexu-paseo
           HEXU_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           target_dir="${CARGO_TARGET_DIR:-target}"
@@ -144,7 +145,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           repository: maci0/hexu-paseo
-          path: ../hexu-paseo
+          ref: 0.23.2-tp
+          path: .deps/hexu-paseo
           persist-credentials: false
       - *check_hexu_tag
       - uses: ./.github/actions/macos-cross
@@ -164,7 +166,7 @@ jobs:
       - name: Build the macOS release binary
         shell: bash
         env:
-          HEXU_PASEO_DIR: ${{ github.workspace }}/../hexu-paseo
+          HEXU_PASEO_DIR: ${{ github.workspace }}/.deps/hexu-paseo
           ASSET: hexu-darwin-${{ matrix.label }}
         run: |
           bash scripts/macos-cross-build.sh hexu "$TARGET"
