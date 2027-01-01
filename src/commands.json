@@ -2266,7 +2266,7 @@
       "aliases": [
         "plugins remove"
       ],
-      "description": "Remove an externally installed plugin or unlink its source.",
+      "description": "Remove an external plugin or unlink its source. Reinstall with the same ID in this daemon home to reuse saved settings.",
       "effects": "idempotent",
       "mutating": true,
       "args": [

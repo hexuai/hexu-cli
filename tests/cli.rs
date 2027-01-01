@@ -731,7 +731,9 @@ fn plugin_output_distinguishes_configuration_from_activation() {
 
     let settings = f.put("test home/plugin-settings/notes/display.json", r#"{"enabled":true}"#);
     f.data(&["plugin", "remove", "notes"]);
-    assert_eq!(read(settings), r#"{"enabled":true}"#);
+    assert_eq!(read(&settings), r#"{"enabled":true}"#);
+    f.data(&["plugin", "add", "./notes", "--enable"]);
+    assert_eq!(read(&settings), r#"{"enabled":true}"#);
 }
 
 #[cfg(unix)]
