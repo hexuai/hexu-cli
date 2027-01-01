@@ -320,8 +320,34 @@ pub enum Frame {
     Closed,
     Tick,
 }
+/// The daemon a session reached, by the identity it reported. An address cannot tell:
+/// an SSH tunnel to another machine has a loopback address.
+#[derive(Clone, Debug, Default)]
+pub struct Host {
+    /// Empty if the daemon reported none.
+    pub server_id: String,
+    /// The daemon belongs to this daemon home.
+    pub local: bool,
+}
+impl Host {
+    fn new(server_id: &str, home_id: &str, lock: &Json, explicit: bool) -> Self {
+        let local = if server_id.is_empty() {
+            !explicit
+        } else {
+            server_id == home_id
+                || server_id == lock.s("serverId")
+                || !explicit && lock.is_object() && lock.s("serverId").is_empty()
+        };
+        Self {
+            server_id: server_id.into(),
+            local,
+        }
+    }
+}
 pub struct Session {
     ws: Socket,
+    pub host: Host,
+    /// The daemon may not share this machine's files.
     pub remote: bool,
     seq: u64,
     queued: std::collections::VecDeque<Frame>,
@@ -392,6 +418,7 @@ impl Session {
         })?;
         let mut s = Self {
             ws,
+            host: Host::default(),
             remote: explicit.is_some() && !e.local,
             seq: 0,
             queued: Default::default(),
@@ -439,6 +466,13 @@ impl Session {
                 Frame::Json(j)
                     if j["type"] == "status" && j["payload"]["status"] == "server_info" =>
                 {
+                    s.host = Host::new(
+                        j["payload"].s("serverId"),
+                        &files::tag(p.home.join("server-id")).unwrap_or_default(),
+                        &lock(&p.home).unwrap_or_default(),
+                        explicit.is_some(),
+                    );
+                    s.remote |= !s.host.server_id.is_empty() && !s.host.local;
                     return Ok(s);
                 }
                 Frame::Json(j) if j["type"] == "hello.rejected" => {
@@ -618,6 +652,32 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn host_identity_decides_what_is_local() {
+        let none = Json::Null;
+        let lock = json!({"pid":1,"serverId":"locked"});
+        let old_lock = json!({"pid":1});
+        for (server, home, lock, explicit, local) in [
+            ("home", "home", &none, true, true),
+            ("locked", "home", &lock, true, true),
+            // A tunnel: the address is explicit and the identity is another one.
+            ("other", "home", &lock, true, false),
+            ("other", "", &none, true, false),
+            ("other", "", &old_lock, true, false),
+            // A tunnel can also hold the port that this home is configured for.
+            ("other", "home", &none, false, false),
+            ("other", "home", &lock, false, false),
+            ("new", "home", &old_lock, false, true),
+            ("", "home", &none, false, true),
+            ("", "home", &none, true, false),
+        ] {
+            assert_eq!(
+                Host::new(server, home, lock, explicit).local,
+                local,
+                "{server:?} {home:?} {lock} {explicit}"
+            );
+        }
+    }
     #[test]
     fn endpoints() {
         for (s, uri) in [
