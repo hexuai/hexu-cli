@@ -433,6 +433,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let server = id.map_or_else(|| format!("ssh:{host}"), String::from);
     let reused = ureq::get(format!("http://127.0.0.1:{local}/api/health"))
         .config()
+        .proxy(None)
         .timeout_global(Some(Duration::from_millis(1500)))
         .build()
         .call()
