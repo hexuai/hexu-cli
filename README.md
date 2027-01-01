@@ -14,7 +14,7 @@ Website: [https://hexu.ai](https://hexu.ai)
 curl -fsSL https://hexu.ai/install.sh | sh
 ```
 
-Follow the printed commands to set up your shell and start Hexu. If a server build is unavailable for your system, the installer prints a command you can run once a build is published. If you set `HEXU_PREFIX` for a custom install, use the same value in shells where you run `hexu`.
+Follow the printed commands to set up your shell and start Hexu. If a server build is unavailable for your system, the installer prints a command you can run once a build is published. Run the `hexu` command from your custom install to use that prefix. Set `HEXU_PREFIX` to select a different prefix explicitly.
 
 ### Windows
 

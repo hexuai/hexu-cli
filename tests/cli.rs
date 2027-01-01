@@ -706,15 +706,19 @@ fn commands_follow_the_installed_cli_and_honor_an_explicit_prefix() {
     let name = format!("hexu{}", std::env::consts::EXE_SUFFIX);
     let program = bin.join(&name);
     fs::copy(BIN, &program).unwrap();
-    let reported_prefix = |path: &Path, override_prefix: &Path| {
-        let output = Command::new(path)
+    let run = |path: &Path, override_prefix: &Path, args: &[&str]| {
+        Command::new(path)
             .env("HOME", root.path())
             .env("USERPROFILE", root.path())
+            .env("XDG_DATA_HOME", root.path().join("data"))
             .env("HEXU_PREFIX", override_prefix)
             .env("HEXU_HOME", root.path().join("state"))
-            .arg("--help")
+            .args(args)
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let reported_prefix = |path: &Path, override_prefix: &Path| {
+        let output = run(path, override_prefix, &["--help"]);
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout)
             .unwrap()
@@ -727,7 +731,13 @@ fn commands_follow_the_installed_cli_and_honor_an_explicit_prefix() {
     assert_eq!(reported_prefix(&program, empty), prefix);
     let override_prefix = root.path().join("override");
     assert_eq!(reported_prefix(&program, &override_prefix), override_prefix);
-    let portable = root.path().join(name);
+    let removed = data(run(&program, empty, &["remove", "--json"]));
+    assert_eq!(removed["path"], json!(prefix.join("opt/hexu")));
+    assert_eq!(removed["changed"], true);
+    assert_eq!(reported_prefix(&program, empty), prefix);
+    let portable_bin = root.path().join("portable/bin");
+    fs::create_dir_all(&portable_bin).unwrap();
+    let portable = portable_bin.join(name);
     fs::copy(&program, &portable).unwrap();
     assert_eq!(reported_prefix(&portable, empty), root.path().join(".local"));
 }
