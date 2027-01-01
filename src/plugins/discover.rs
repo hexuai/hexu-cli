@@ -198,7 +198,7 @@ fn read_json(path: &Path) -> Result<Option<Json>> {
     };
     if !info.is_file() || info.len() > 256 * 1024 {
         return Err(usage(format!(
-            "Expected a regular JSON file up to 256 KiB at {}",
+            "expected a regular JSON file up to 256 KiB at {}",
             path.display()
         )));
     }

@@ -397,7 +397,7 @@ pub fn config(c: &Cli, p: &Paths) -> Result {
             files::save(&path(), &data)?;
             if k != channel::KEY {
                 c.note(if k == shadows::KEY || k.ends_with("-mount") {
-                    "hexu stop closes agents and terminals. Run hexu stop followed by hexu start to apply mounts to all workers"
+                    "to apply mounts to all workers, run hexu stop, which closes agents and terminals, then hexu start"
                 } else {
                     "a running daemon keeps its limits until: hexu restart"
                 })

@@ -164,10 +164,10 @@ fn parse(path: &Path) -> Vec<Json> {
 }
 fn list(hosts: &[Json], path: &Path) -> String {
     if !path.exists() {
-        return format!("No SSH config found at {}", path.display());
+        return format!("no SSH config at {}", path.display());
     }
     if hosts.is_empty() {
-        return format!("No non-wildcard Host aliases found in {}", path.display());
+        return format!("no Host aliases without wildcards in {}", path.display());
     }
     let rows = hosts
         .iter()
@@ -189,12 +189,7 @@ fn list(hosts: &[Json], path: &Path) -> String {
             vec![alias.to_owned(), target, extra.join(", ")]
         })
         .collect();
-    term::table(&["", "", ""], rows)
-        .lines()
-        .skip(1)
-        .map(str::trim_end)
-        .collect::<Vec<_>>()
-        .join("\n")
+    term::columns(rows)
 }
 fn register(path: &Path, host: &str, port: u16, server: &str) -> Result<bool> {
     let _lock = Lock::acquire(&path.with_extension("json.lock"), path)?;

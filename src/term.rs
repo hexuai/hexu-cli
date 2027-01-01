@@ -216,6 +216,16 @@ pub fn table(headers: &[&str], rows: Vec<Vec<String>>) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+/// A table without headers.
+pub fn columns(rows: Vec<Vec<String>>) -> String {
+    let headers = vec![""; rows.first().map_or(0, Vec::len)];
+    table(&headers, rows)
+        .lines()
+        .skip(1)
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 fn list_text(rows: &[Json]) -> String {
     if rows.is_empty() {
         return "no active terminals".into();
