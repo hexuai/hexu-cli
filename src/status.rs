@@ -1518,7 +1518,8 @@ mod tests {
         assert!(out.contains("Log         /home/tester/.paseo/daemon.log (4.0 MB)"));
         assert!(out.contains("Installation ────"));
         assert!(out.contains("Server      v0.23.2-hexu-11 · /opt/hexu/paseo-0.23.2"));
-        assert!(out.contains("Link        /usr/local/bin/hexu-server -> /opt/hexu/current/hexu-server"));
+        let link = p.link("hexu-server");
+        assert!(out.contains(&format!("Link        {} -> /opt/hexu/current/hexu-server", link.display())));
         assert!(out.contains("hexu-ui     hexu-ui-v1.1.14 · /opt/hexu/paseo-0.23.2/hexu-ui"));
         assert!(!out.contains("\x1b["));
     }

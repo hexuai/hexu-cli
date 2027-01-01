@@ -400,7 +400,7 @@ const AGENT_SETTINGS: [(&str, &str); 4] = [
 #[cfg(any(target_os = "macos", test))]
 fn agent_environment(user: &Path, bin: &Path) -> String {
     let mut dirs: Vec<String> = vec![];
-    for dir in [bin.display().to_string(), user.join(".local/bin").display().to_string()]
+    for dir in [bin.display().to_string(), format!("{}/.local/bin", user.display())]
         .into_iter()
         .chain(
             ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
@@ -738,11 +738,12 @@ mod tests {
     #[test]
     fn the_launch_agent_has_what_launchd_does_not_set() {
         let user = Path::new("/Users/me & co");
+        let bin = Path::new("/Users/me & co/.local/bin");
         let body = agent(
-            &user.join(".local/opt/hexu/current/hexu-server"),
-            &user.join(".hexu/server/paseo"),
+            Path::new("/Users/me & co/.local/opt/hexu/current/hexu-server"),
+            Path::new("/Users/me & co/.hexu/server/paseo"),
             user,
-            &user.join(".local/bin"),
+            bin,
         );
         for part in [
             "<key>Label</key><string>ai.hexu.service</string>",
@@ -756,7 +757,7 @@ mod tests {
             assert_eq!(body.matches(part).count(), 1, "{part}\n{body}");
         }
         assert!(body.ends_with("</dict></plist>\n"), "{body}");
-        assert_eq!(complete_agent(&body, user, &user.join(".local/bin")), body);
+        assert_eq!(complete_agent(&body, user, bin), body);
         let custom = agent_environment(user, Path::new("/opt/tools/bin"));
         assert!(custom.contains("<string>/opt/tools/bin:/Users/me &amp; co/.local/bin:/opt/homebrew/bin:"));
     }
