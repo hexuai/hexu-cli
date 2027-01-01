@@ -33,7 +33,9 @@ CLI and connection errors are reported on stderr.
 The default `stable` channel uses published stable releases. Select `nightly`
 to include published prereleases in normal version selection. Both channels
 require matching release assets and retain the existing verification and
-rollback rules. Changing the preference takes effect on the next release check.
+rollback rules. The gateway update can use an earlier release when the newest
+release has no build for your platform. Changing the preference takes effect on
+the next release check.
 
 ```sh
 hexu config set update-channel nightly

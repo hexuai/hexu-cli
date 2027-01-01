@@ -127,8 +127,8 @@ has_file() {
   probe_url "$github_base/$1/releases/download/$2/$3.sha256"
 }
 
-# A package checksum can be published before the package itself.
-has_package() {
+# A checksum can be published before the download itself.
+has_download() {
   probe_url "$github_base/$1/releases/download/$2/$3" --head && has_file "$@"
 }
 
@@ -270,17 +270,21 @@ package_source() {
   case "$1" in
     hexu-ui-v*)
       ps_tag="hexu-packages-v${1#hexu-ui-v}"
-      if has_package "$PACKAGES_REPO" "$ps_tag" "$2"; then
+      if has_download "$PACKAGES_REPO" "$ps_tag" "$2"; then
         printf '%s %s\n' "$PACKAGES_REPO" "$ps_tag"
         return
       fi
       ;;
   esac
-  if has_package "$UI_REPO" "$1" "$2"; then printf '%s %s\n' "$UI_REPO" "$1"; fi
+  if has_download "$UI_REPO" "$1" "$2"; then printf '%s %s\n' "$UI_REPO" "$1"; fi
 }
 
 # Whether the release $2 in repo $1 has file $3 for track $4. Packages of hexu-ui can be in another repo.
 release_has() {
+  if [ "$4" = server ]; then
+    has_download "$1" "$2" "$3"
+    return
+  fi
   if [ "$4" != ui ]; then
     has_file "$1" "$2" "$3"
     return
@@ -328,7 +332,7 @@ release_with() {
 # Prefer dedicated releases via API and fall back to /releases/latest (and Atom on macOS).
 component_release_with() {
   api_tag="$(api_release_with "$1" "$3" "$4")"
-  if [ -n "$api_tag" ] && has_file "$1" "$api_tag" "$3"; then
+  if [ -n "$api_tag" ] && release_has "$1" "$api_tag" "$3" "$4"; then
     printf '%s\n' "$api_tag"
     return
   fi

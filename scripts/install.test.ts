@@ -579,6 +579,20 @@ test("falls back cleanly to /releases/latest when the releases API is unavailabl
   assert.equal(JSON.parse(done.record!).tag, "v0.23.0-hexu-12");
 });
 
+test("uses the previous macOS server when the latest release only has its checksum", async () => {
+  reset();
+  const older = "hexu-server-v1.0.3";
+  const latest = "hexu-server-v1.0.5";
+  releaseIn(CLI_REPO, "hexu-v1.1.16", { [HEXU]: hexu("hexu-v1.1.16") });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.18", { [DMG]: image("1.1.18") });
+  releaseIn(SERVER_REPO, older, { [SERVER]: "daemon" });
+  releaseIn(SERVER_REPO, latest, { [`${SERVER}.sha256`]: `${"a".repeat(64)}  ${SERVER}\n` });
+
+  const done = await install();
+  assert.equal(done.status, 0, done.output);
+  assert.ok(done.output.includes(`Downloading ${SERVER} from ${older}`), done.output);
+});
+
 test("installs newer decoupled hexu-ui-v* binary on Linux x64 from hexuai/hexu-ui", async () => {
   if (IS_MAC) return;
   reset(true);

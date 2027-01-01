@@ -228,6 +228,7 @@ mod releases {
                 .to_string()
             } else if path.starts_with("/repos/hexuai/hexu-server/releases") {
                 json!([
+                    {"tag_name": "hexu-server-v5.1.3", "assets": [{"name": "hexu-server-linux-x64.sha256"}, {"name": "hexu-server-windows-x64.exe"}]},
                     {"tag_name": "hexu-server-v5.1.2-3", "assets": [{"name": "hexu-server-linux-x64"}]},
                     {"tag_name": "v5.0.0-hexu-1", "assets": [{"name": "hexud-linux-x64"}]}
                 ])
@@ -244,7 +245,7 @@ mod releases {
                 ])
                 .to_string()
             } else if path == "/hexuai/hexu-server/releases/latest" {
-                status = "302 Found\r\nLocation: /hexuai/hexu-server/releases/tag/v5.0.0-hexu-1";
+                status = "302 Found\r\nLocation: /hexuai/hexu-server/releases/tag/hexu-server-v5.1.3";
                 String::new()
             } else if path == "/hexuai/hexu/releases/download/hexu-packages-v3.0.1/hexu-ui-linux-x64.AppImage.sha256" {
                 "f".repeat(64)

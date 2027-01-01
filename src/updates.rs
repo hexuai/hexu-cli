@@ -394,8 +394,6 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
         }
         list => list.and_then(Result::ok).unwrap_or_default(),
     };
-    let server_list_missing = server_list.is_none();
-    let server_list = server_list.unwrap_or_default();
     let mut desktop = ui.and_then(|asset| {
         select_ui(
             packages.as_deref().unwrap_or_default(),
@@ -426,35 +424,23 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
         }
     }
     let cli = hexu.then(|| select(&cli_list, &hexu_asset(), "hexu", channel)).flatten();
-    let server_from_list = daemon.then(|| select_server(&server_list, channel)).flatten();
-    let server_from_latest = server_latest.as_deref().filter(|s| server_tag(s));
-    let server = match (server_from_list, server_from_latest) {
-        (Some((a, asset)), Some(b)) => {
-            if rank(b) > rank(a) {
-                Some((b, None))
-            } else {
-                Some((a, Some(asset)))
-            }
-        }
-        (Some((a, asset)), None) => Some((a, Some(asset))),
-        (None, Some(b)) => Some((b, None)),
-        (None, None) => None,
-    };
     let (tag, daemon_asset) = if daemon {
-        server
+        // The latest release may be published before this host's build.
+        match server_list.as_deref() {
+            Some(releases) => select_server(releases, channel).map(|(tag, asset)| (tag, Some(asset))),
+            None => server_latest.as_deref().filter(|tag| server_tag(tag)).map(|tag| (tag, None)),
+        }
     } else if hexu {
         cli.map(|t| (t, None))
     } else {
         desktop.as_deref().map(|t| (t, None))
     }
     .ok_or_else(|| {
-        if daemon {
+        if daemon && server_list.is_none() {
             if let Some(err) = server_latest_err {
                 return err;
             }
-            if server_list_missing
-                && let Some(other) = server_latest.as_deref().filter(|s| !server_tag(s))
-            {
+            if let Some(other) = server_latest.as_deref() {
                 return error(
                     "unavailable",
                     format!("could not check daemon releases (/releases/latest points to {other})"),
