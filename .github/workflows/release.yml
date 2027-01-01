@@ -98,13 +98,22 @@ jobs:
             (cd dist && sha256sum hexu-windows-x64.exe > hexu-windows-x64.exe.sha256 && sha256sum -c ./*.sha256)
             exit 0
           fi
-          cargo test --locked
+          # The integration executables spend most of their time waiting on isolated daemons.
+          cargo test --locked --no-run --message-format=json-render-diagnostics \
+            | jq -je 'select(.reason == "compiler-artifact" and .profile.test and .executable) | .executable, "\u0000"' \
+            > "$RUNNER_TEMP/test-binaries"
+          test -s "$RUNNER_TEMP/test-binaries"
+          xargs -0 -r -n1 -P 4 env -- < "$RUNNER_TEMP/test-binaries" &
+          tests=$!
           cargo build --release --locked --target "$HEXU_RUST_TARGET" --bin hexu
           file="hexu-$HOST_NAME"
           mkdir -p builds dist
           cp "$target_dir/$HEXU_RUST_TARGET/release/hexu" "builds/$file"
-          python3 scripts/hexu-check.py "builds/$file"
+          python3 scripts/hexu-check.py "builds/$file" &
+          portable=$!
           node --test scripts/install.test.ts
+          wait "$portable"
+          wait "$tests"
           expected=$(tr -d '\r\n' < VERSION)
           if [ "$GITHUB_REF_TYPE" = tag ]; then expected="$GITHUB_REF_NAME"; fi
           test "$("builds/$file" --version | tr -d '\r')" = "$expected"
