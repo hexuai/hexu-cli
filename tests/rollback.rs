@@ -250,6 +250,22 @@ fn a_first_start_after_an_update_goes_back_too() {
     f.data(&["stop"]);
 }
 #[test]
+fn an_occupied_port_does_not_launch_or_roll_back_a_release() {
+    let f = Fixture::new();
+    f.release("paseo-1", "v1", "good");
+    f.release("paseo-2", "v2", "fail");
+    f.activate("paseo-2", Some("paseo-1"));
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    fs::create_dir_all(f.path("home")).unwrap();
+    let config = json!({"daemon": {"listen": held.local_addr().unwrap().to_string()}});
+    fs::write(f.path("home/config.json"), config.to_string()).unwrap();
+
+    assert!(f.fails(&["start"]).contains("already used by another program"));
+    assert!(f.starts().is_empty());
+    assert_eq!(f.current(), "paseo-2");
+    assert!(f.opt("previous").exists());
+}
+#[test]
 fn a_reload_into_a_broken_worker_goes_back() {
     let f = Fixture::new();
     f.release("paseo-1", "v1", "good");
