@@ -20,6 +20,10 @@ case "$os/$arch" in
   Darwin/x86_64)
     host="darwin-x64"
     ;;
+  MINGW*/*|MSYS*/*|CYGWIN*/*)
+    printf 'On Windows, download and run hexu-installer-windows-x64.exe from https://github.com/maci0/hexu/releases\n' >&2
+    exit 1
+    ;;
   *)
     printf 'Unsupported platform: %s/%s (releases are for Linux x86_64, macOS and Windows x64)\n' "$os" "$arch" >&2
     exit 1
@@ -66,6 +70,20 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# curl that gives up on a server that stalls, and retries timeouts and server errors.
+fetch_url() {
+  curl --connect-timeout 20 --speed-limit 1 --speed-time 60 --retry 3 --retry-delay 1 "$@"
+}
+
+# Says what to do about HTTP status $1. 000 means that no answer came.
+explain() {
+  case "$1" in
+    000) printf 'Could not reach %s. Check your internet connection or proxy, then run the installer again.\n' "$github_base" >&2 ;;
+    403 | 429) printf 'GitHub is limiting requests from this network (HTTP %s). Wait a few minutes, then run the installer again.\n' "$1" >&2 ;;
+    *) printf 'GitHub could not serve the request (HTTP %s). Run the installer again in a few minutes.\n' "$1" >&2 ;;
+  esac
+}
+
 repo_cache_key() {
   printf '%s' "$1" | tr '/.' '__'
 }
@@ -73,7 +91,7 @@ repo_cache_key() {
 # Prints the tag that $1/releases/latest redirects to, or nothing if unavailable.
 latest_tag_for() {
   latest_url="$github_base/$1/releases/latest"
-  tag="$(curl -fsS -o /dev/null -w '%{redirect_url}' "$latest_url" 2>/dev/null || true)"
+  tag="$(fetch_url -fsS -o /dev/null -w '%{redirect_url}' "$latest_url" 2>/dev/null || true)"
   tag="${tag##*/releases/tag/}"
   case "$tag" in
     '' | */*) return 0 ;;
@@ -84,12 +102,16 @@ latest_tag_for() {
 # Whether release $2 in repo $1 has file $3. Ends the script if GitHub gives no clear answer.
 has_file() {
   file_url="$github_base/$1/releases/download/$2/$3.sha256"
-  code="$(curl -sSL -o /dev/null -w '%{http_code}' "$file_url")" || exit 1
+  code="$(fetch_url -sSL -o /dev/null -w '%{http_code}' "$file_url")" || {
+    explain 000
+    exit 1
+  }
   case "$code" in
     200) return 0 ;;
     404) return 1 ;;
   esac
   printf '%s: HTTP %s\n' "$file_url" "$code" >&2
+  explain "$code"
   exit 1
 }
 
@@ -103,7 +125,7 @@ api_release_with() {
   cache_json="$tmp_dir/releases.$key.json"
   cache_done="$tmp_dir/releases.$key.done"
   if [ ! -f "$cache_done" ]; then
-    curl -fsSL \
+    fetch_url -fsSL \
       -H 'Accept: application/vnd.github+json' \
       -H 'User-Agent: hexu-install' \
       "$api_base/repos/$repo/releases?per_page=100" \
@@ -239,7 +261,10 @@ release_with() {
   rw_key="$(repo_cache_key "$rw_repo")"
   rw_atom="$tmp_dir/releases.$rw_key.atom"
   if [ ! -f "$rw_atom" ]; then
-    curl -fsSL "$github_base/$rw_repo/releases.atom" -o "$rw_atom" || exit 1
+    fetch_url -fsSL "$github_base/$rw_repo/releases.atom" -o "$rw_atom" || {
+      explain 000
+      exit 1
+    }
   fi
   seen=""
   for tag in $(sed -n 's|.*href="[^"]*/releases/tag/\([A-Za-z0-9._-]*\)".*|\1|p' "$rw_atom"); do
@@ -268,11 +293,22 @@ component_release_with() {
 }
 
 # Downloads file $3 of release $2 from repo $1 into $tmp_dir and checks its SHA-256 sum.
+# A broken or damaged download is tried again from the start.
 fetch() {
   printf 'Downloading %s from %s...\n' "$3" "$2"
-  curl -fsSL "$github_base/$1/releases/download/$2/$3" -o "$tmp_dir/$3" &&
-    curl -fsSL "$github_base/$1/releases/download/$2/$3.sha256" -o "$tmp_dir/$3.sha256" &&
-    (cd "$tmp_dir" && sha256_check "$3.sha256")
+  for attempt in 1 2 3; do
+    curl -fsSL --connect-timeout 20 --speed-limit 1 --speed-time 60 \
+      "$github_base/$1/releases/download/$2/$3" -o "$tmp_dir/$3" &&
+      fetch_url -fsSL "$github_base/$1/releases/download/$2/$3.sha256" -o "$tmp_dir/$3.sha256" &&
+      (cd "$tmp_dir" && sha256_check "$3.sha256") &&
+      return 0
+    if [ "$attempt" != 3 ]; then
+      printf 'Download of %s failed, trying again...\n' "$3" >&2
+      sleep 1
+    fi
+  done
+  printf 'Could not download %s. Check your internet connection or proxy, then run the installer again.\n' "$3" >&2
+  return 1
 }
 
 # Installs hexu.app into /Applications (or ~/Applications if not writable).
@@ -356,7 +392,12 @@ asset="hexu-$host"
 hexu_tag="$(component_release_with "$CLI_REPO" "$cli_latest" "$asset" "hexu")"
 if [ -z "$hexu_tag" ]; then
   if [ -z "$cli_latest" ]; then
-    printf 'No release found at %s/%s/releases/latest\n' "$github_base" "$CLI_REPO" >&2
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 20 --max-time 30 \
+      "$github_base/$CLI_REPO/releases/latest" 2>/dev/null)" || code=000
+    case "$code" in
+      200 | 302 | 404) printf 'No release found at %s/%s/releases/latest\n' "$github_base" "$CLI_REPO" >&2 ;;
+      *) explain "$code" ;;
+    esac
   else
     printf 'No release has %s yet\n' "$asset" >&2
   fi
@@ -370,6 +411,10 @@ mv -f "$new_hexu" "$BIN_DIR/hexu"
 
 app_missing=""
 if [ "$os" = Darwin ] && ! install_app; then app_missing=1; fi
+
+ui_left_out() {
+  printf 'Warning: hexu-ui was not updated. The rest is installed; run this script again to retry.\n' >&2
+}
 
 # Ensures a fresh Linux x64 install gets the latest hexu-ui-v* release from maci0/hexu-ui.
 install_newer_linux_ui() {
@@ -399,15 +444,20 @@ install_newer_linux_ui() {
   if ! has_file "$UI_REPO" "$ui_tag" "$ui_asset"; then
     return 0
   fi
-  fetch "$UI_REPO" "$ui_tag" "$ui_asset" || return 0
-  chmod 755 "$tmp_dir/$ui_asset"
-  if ! "$tmp_dir/$ui_asset" --version </dev/null >/dev/null 2>&1; then
+  fetch "$UI_REPO" "$ui_tag" "$ui_asset" || {
+    ui_left_out
     return 0
-  fi
+  }
   mkdir -p "$ui_dir"
   staged_ui="$ui_dir/.hexu-ui.$$.new"
-  cp "$tmp_dir/$ui_asset" "$staged_ui" && chmod 755 "$staged_ui" && mv -f "$staged_ui" "$ui_dir/hexu-ui" || {
+  # Run it where it will live: /tmp can be mounted noexec.
+  cp "$tmp_dir/$ui_asset" "$staged_ui" && chmod 755 "$staged_ui" &&
+    "$staged_ui" --version </dev/null >/dev/null 2>&1 &&
+    mv -f "$staged_ui" "$ui_dir/hexu-ui" || {
     rm -f "$staged_ui"
+    rmdir "$ui_dir" 2>/dev/null || true
+    printf 'Warning: hexu-ui %s does not run on this system (it needs glibc 2.28 or newer and desktop libraries).\n' "$ui_tag" >&2
+    ui_left_out
     return 0
   }
   printf '%s\n' "$ui_tag" > "$ui_dir/.hexu-ui-tag"
@@ -420,6 +470,11 @@ install_newer_linux_ui() {
 
 # On macOS a server build can arrive later than Linux/Windows. Prefer hexu-server-<host>,
 # with graceful fallback to legacy hexud-<host> if an older release only published hexud-.
+daemon_failed() {
+  printf '\nThe hexu command is installed in %s, but the daemon is not. Run "%s/hexu install" to try again.\n' "$BIN_DIR" "$BIN_DIR" >&2
+  exit "$1"
+}
+
 server_asset="hexu-server-$host"
 legacy_server_asset="hexud-$host"
 daemon_tag=""
@@ -465,15 +520,15 @@ if [ "$host" = "linux-x64" ]; then
         ;;
       *)
         cat "$tmp_dir/daemon-install.err" >&2
-        exit "$status"
+        daemon_failed "$status"
         ;;
     esac
   fi
 elif [ -n "$daemon_tag" ] && [ "$daemon_tag" != "$server_latest" ]; then
-  fetch "$SERVER_REPO" "$daemon_tag" "$daemon_asset"
-  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/$daemon_asset" </dev/null
+  fetch "$SERVER_REPO" "$daemon_tag" "$daemon_asset" || daemon_failed 1
+  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/$daemon_asset" </dev/null || daemon_failed "$?"
 else
-  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install </dev/null
+  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install </dev/null || daemon_failed "$?"
 fi
 
 if [ "$host" = "linux-x64" ]; then
@@ -493,4 +548,17 @@ esac
 if [ -n "$app_missing" ]; then
   printf '\nThe hexu command and the daemon are installed, but hexu.app is not\n' >&2
   exit 1
+fi
+
+printf '\nNext steps:\n'
+if [ "$os" = Darwin ]; then
+  printf '  Open hexu.app. Its setup starts the daemon and finds your coding tools.\n'
+elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -x "$BIN_DIR/hexu-ui" ]; then
+  printf '  Run hexu-ui. Its setup starts the daemon and finds your coding tools.\n'
+elif [ -n "$daemon_missing" ]; then
+  printf '  Run "hexu install" once hexu-server is published.\n'
+else
+  printf '  hexu start    start the daemon on this computer\n'
+  printf '  hexu pair     connect to it from another device\n'
+  printf '  hexu doctor   check the installation\n'
 fi
