@@ -1,5 +1,7 @@
 use super::*;
+mod checks;
 mod skills;
+use checks::Finding;
 use chrono::{DateTime, SecondsFormat, Utc};
 use daemon::{basic, pid, release_of};
 use std::io::{Seek, SeekFrom};
@@ -1153,6 +1155,20 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
     if let Some(release) = bin.as_deref().and_then(Path::parent) {
         issues.extend(skills::outdated(release));
     }
+    let mut findings: Vec<_> = issues.iter().map(|issue| Finding::of_issue(issue)).collect();
+    findings.extend(checks::all(c, p, &cfg.data, j));
+    // Older versions of hexu-ui show only `issues`.
+    issues.extend(
+        findings[issues.len()..]
+            .iter()
+            .filter(|f| f.severity != checks::INFO)
+            .map(Finding::issue),
+    );
+    findings.sort_by_key(|f| match f.severity {
+        checks::ERROR => 0,
+        checks::WARNING => 1,
+        _ => 2,
+    });
     let checks = computer_use::checks();
     let mut msg = format!(
         "prefix: {}\nrelease: {}\nhome: {}\nconfigured endpoint: {}\ntarget endpoint: {endpoint}\nlistener ownership: {listener}\ndaemon executable: {}",
@@ -1174,9 +1190,15 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
     } else {
         warning(exe.as_deref())
     };
-    for line in notice.iter().chain(&issues) {
+    for line in &notice {
         msg += "\n";
         msg += line
+    }
+    for f in &findings {
+        msg += &format!("\n{}: {}", f.severity, f.message);
+        if let Some(fix) = &f.fix {
+            msg += &format!("\n  fix: {fix}")
+        }
     }
     msg += "\n";
     msg += &computer_use::text(&checks);
@@ -1192,6 +1214,7 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
             "worker_executable": worker_exe,
             "listener": listener,
             "issues": issues,
+            "findings": findings.iter().map(Finding::json).collect::<Vec<_>>(),
             "computer_use": checks,
         }),
         msg,
