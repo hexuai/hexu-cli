@@ -484,6 +484,37 @@ fn doctor_says_why_the_daemon_and_its_lock_cannot_be_read() {
     assert_eq!(read(lock), "{");
 }
 #[test]
+fn doctor_reports_relay_hosts_helpers_and_crashes() {
+    let f = Fixture::new();
+    f.put(
+        ".hexu/ui/config.json",
+        r#"{"hosts":[{"id":"srv_a","label":"Studio","wsUrl":"wss://relay.example/ws?serverId=srv_a&role=client","isRelay":true}]}"#,
+    );
+    f.put(
+        "test home/hosts.json",
+        r#"[{"serverId":"srv_a","label":"Studio","enabled":true,"status":"offline","connection":"relay://relay.example/srv_a?key=topsecret"}]"#,
+    );
+    f.put("test home/config.json", r#"{"plugins":{"parquet":{"enabled":true}}}"#);
+    f.put(".hexu/crashes/one.json", r#"{"component":"hexu-server"}"#);
+    let doctor = f.data(&["doctor"]);
+    let findings = doctor["findings"].as_array().unwrap();
+    let find = |id: &str| findings.iter().find(|x| x["id"] == id).unwrap_or_else(|| panic!("{id}: {doctor}"));
+    assert_eq!(find("relay.missing_key")["action"], "repair_relay");
+    assert_eq!(find("relay.missing_key")["severity"], "error");
+    assert_eq!(find("host.unavailable")["severity"], "warning");
+    assert_eq!(find("plugin.missing_helper")["fix"], "hexu update");
+    assert_eq!(find("crash.recent")["action"], "open_bug_reports");
+    assert_eq!(findings[0]["severity"], "error");
+    // Older versions of hexu-ui read these.
+    let issues = doctor["issues"].to_string();
+    assert!(issues.contains("Paseo is not installed") && issues.contains("no encryption key"), "{issues}");
+    assert!(!doctor.to_string().contains("topsecret"));
+    let text = f.cmd(&["doctor", "-otext"]).output().unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("\nerror: The relay host \"Studio\""), "{text}");
+    assert!(text.contains("\n  fix: hexu install"), "{text}");
+}
+#[test]
 fn config_round_trip_preserves_other_values() {
     let f = Fixture::new();
     let first = f.data(&["config"]);

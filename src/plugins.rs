@@ -4,10 +4,10 @@ use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-const MARK: &str = ".hexu-bundled";
+pub const MARK: &str = ".hexu-bundled";
 const STATE: &str = ".hexu-seeded.json";
 /// The bundled plugins of hexu-ui, below `plugins`.
-const UI_ROOT: &str = ".hexu-ui";
+pub const UI_ROOT: &str = ".hexu-ui";
 const OLD_MARK: &str = ".turbopaseo-bundled";
 const OLD_STATE: &str = ".turbopaseo-seeded.json";
 const OLD_UI_ROOT: &str = ".tpui";
@@ -324,7 +324,7 @@ fn eligible(path: &Path) -> bool {
                         .any(|v| v == "daybreak_blue" || v == "daybreak_red")
             })
 }
-fn legacy_id(id: &str) -> Option<&'static str> {
+pub fn legacy_id(id: &str) -> Option<&'static str> {
     match id {
         "alias" => Some("paseo-alias"),
         "cleanup" => Some("paseo-cleanup"),
@@ -683,7 +683,7 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
     Ok(data)
 }
 /// The absolute path of a plugin, by the name that hexu uses for its home.
-fn located(path: &str) -> PathBuf {
+pub fn located(path: &str) -> PathBuf {
     Layout::new(&home()).rebase(&resolve(path))
 }
 /// Plugins whose path names the shared home as upstream Paseo does. Those of hexu-ui stay, because it
