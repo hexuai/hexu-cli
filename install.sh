@@ -451,7 +451,7 @@ if [ "$os" = Darwin ]; then
 fi
 daemon_missing=""
 if [ "$host" = "linux-x64" ]; then
-  if HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install </dev/null 2>"$tmp_dir/daemon-install.err"; then
+  if HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install --output text </dev/null 2>"$tmp_dir/daemon-install.err"; then
     cat "$tmp_dir/daemon-install.err" >&2
   else
     status=$?

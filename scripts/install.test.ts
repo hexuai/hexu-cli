@@ -417,7 +417,7 @@ test("installs the Linux CLI, UI and skills when no daemon release is published"
   releaseIn(CLI_REPO, "hexu-v1.1.7", {
     "hexu-linux-x64": `#!/bin/sh
 case "$*" in
-  install) echo "hexu: no release found for linux-x64" >&2; exit 1 ;;
+  "install --output text") echo "hexu: no release found for linux-x64" >&2; exit 1 ;;
   "skills install --all") echo "skills install --all" > "$HEXU_PREFIX/calls" ;;
   *) exit 1 ;;
 esac
