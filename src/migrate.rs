@@ -590,7 +590,7 @@ impl Plan {
                 &p.opt,
                 "hexu",
                 format!("hexu native release is not installed in {}",p.opt.display()),
-                format!("No active hexud release was found under {}. Install it before switching launchers or services.",p.opt.display()),
+                format!("No active hexu-server release was found under {}. Install it before switching launchers or services.",p.opt.display()),
                 "hexu install",
             )
         }
@@ -633,11 +633,11 @@ impl Plan {
                 format!("hexu refuses to install or update while a non-hexu file occupies {display}.")
             } else if foreign {
                 format!(
-                    "hexu leaves a foreign {display} in place so existing setups keep working, which means typing \"{name}\" still runs the previous installation instead of hexud."
+                    "hexu leaves a foreign {display} in place so existing setups keep working, which means typing \"{name}\" still runs the previous installation instead of hexu-server."
                 )
             } else if !primary {
                 format!(
-                    "Linking {display} to {destination} lets both \"paseo\" and \"hexud\" invoke hexu."
+                    "Linking {display} to {destination} lets \"paseo\" run hexu-server."
                 )
             } else {
                 format!("Expected {display} to point to {destination}.")

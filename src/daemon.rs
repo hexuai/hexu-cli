@@ -168,7 +168,7 @@ fn invoke(p: &Paths, bin: &Path, prefix: &[String], args: &[&str]) -> Result<Jso
     let action = args[0];
     let out = cmd(p, bin, prefix, args)
         .output()
-        .map_err(|e| failed(format!("cannot run hexud daemon {action}: {e}")))?;
+        .map_err(|e| failed(format!("cannot run hexu-server daemon {action}: {e}")))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {
@@ -179,17 +179,17 @@ fn invoke(p: &Paths, bin: &Path, prefix: &[String], args: &[&str]) -> Result<Jso
         };
         let structured: Json = serde_json::from_str(detail).unwrap_or_default();
         let detail = structured["error"]["message"].as_str().unwrap_or(detail);
-        let mut message = format!("hexud daemon {action} failed ({})", out.status);
+        let mut message = format!("hexu-server daemon {action} failed ({})", out.status);
         if !detail.is_empty() {
             message += &format!(": {detail}");
         }
         return Err(failed(message));
     }
     let response: Json = serde_json::from_str(stdout.trim())
-        .map_err(|_| failed(format!("hexud daemon {action} did not answer with JSON")))?;
+        .map_err(|_| failed(format!("hexu-server daemon {action} did not answer with JSON")))?;
     if !response.is_object() {
         return Err(failed(format!(
-            "hexud daemon {action} did not return a JSON object"
+            "hexu-server daemon {action} did not return a JSON object"
         )));
     }
     let _ = io::stderr().write_all(&out.stderr);
@@ -287,7 +287,7 @@ fn stop_keep(c: &Cli, p: &Paths, bin: &Path) -> Result {
         {
             return Err(error(
                 "daemon",
-                format!("hexud daemon stop failed: {}", detail.trim()),
+                format!("hexu-server daemon stop failed: {}", detail.trim()),
             )
             .hint("run hexu doctor for the selected daemon home"));
         }
@@ -423,7 +423,7 @@ fn roll_back(
                     j["pid"]
                 ),
             )
-            .hint("updates leave it out; to try it again: hexu update --only hexud")
+            .hint("updates leave it out; to try it again: hexu update --only daemon")
         }
         Err(e) => {
             if let Err(e) = p.activate(&failed) {

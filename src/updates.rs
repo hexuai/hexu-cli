@@ -1045,12 +1045,12 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
                 ui = true
             } else {
                 warn(format!(
-                    "{a} is not published for {ui_tag}; installed hexud without hexu-ui",
+                    "{a} is not published for {ui_tag}; installed hexu-server without hexu-ui",
                 ))
             }
         } else {
             warn(format!(
-                "{a} is not published yet; installed hexud without hexu-ui",
+                "{a} is not published yet; installed hexu-server without hexu-ui",
             ))
         }
     }
@@ -1065,7 +1065,7 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
         return Err(error("io", format!("{name} could not unpack itself")));
     }
     let Some(program) = install::release_bin(&files) else {
-        return Err(error("not_found", format!("{name} holds no hexud{EXE}")));
+        return Err(error("not_found", format!("{name} holds no hexu-server{EXE}")));
     };
     if !files::run(Command::new(program).arg("--version"), 60).is_ok_and(|o| o.status.success()) {
         if local.is_none() {
@@ -1165,8 +1165,12 @@ fn hold(p: &Paths, t: &mut Tags) -> Vec<String> {
         let Some(j) = versions::skipped(p, tool).filter(|j| j["tag"] == tag) else {
             return false;
         };
+        let (name, only) = match tool {
+            versions::DAEMON => ("hexu-server", "daemon"),
+            _ => (tool, tool),
+        };
         held.push(format!(
-            "left {tool} as it is: {tag} is skipped ({}). To install it: hexu update --only {tool}",
+            "left {name} as it is: {tag} is skipped ({}). To install it: hexu update --only {only}",
             j.s("reason")
         ));
         true
@@ -1274,7 +1278,7 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
     }
     if daemon {
         lines.push(format!(
-            "hexud: {}",
+            "hexu-server: {}",
             state(
                 daemon_change,
                 current.as_deref().unwrap_or("not installed"),
@@ -1428,9 +1432,9 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
                 "changed": changed,
             }),
             if changed {
-                format!("installed hexud {label} in {}", path.display())
+                format!("installed hexu-server {label} in {}", path.display())
             } else {
-                format!("hexud {label} is installed already")
+                format!("hexu-server {label} is installed already")
             },
         )?;
         // A server without a screen gets no advice to open a window.
@@ -1461,7 +1465,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         ))
     }
     if server {
-        lines.push(line("hexud", paseo_changed, &tag))
+        lines.push(line("hexu-server", paseo_changed, &tag))
     }
     if ui {
         lines.push(ui_tag.as_deref().map_or_else(

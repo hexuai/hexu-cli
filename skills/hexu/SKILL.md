@@ -3,7 +3,7 @@ name: hexu
 description: Hexu reference for managing the native daemon, hosts, projects, workspaces, workspace scripts, agents, terminals, plugins, local skills, schedules, and heartbeats with Paseo compatibility.
 ---
 
-Hexu is a native daemon (`hexud`), desktop client (`hexu-ui`), and launcher CLI (`hexu`), wire- and home-compatible with Paseo. Control hosts through MCP tools, `hexu`, or `paseo`.
+Hexu is a native daemon (`hexu-server`), desktop client (`hexu-ui`), and launcher CLI (`hexu`), wire- and home-compatible with Paseo. Control hosts through MCP tools, `hexu`, or `paseo`.
 
 ## Connected hosts
 

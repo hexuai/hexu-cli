@@ -143,7 +143,7 @@ impl Paths {
                 Some(t) if t == binary => continue,
                 Some(t) if t.as_os_str().is_empty() => {
                     warn(format!(
-                        "left {}, not a hexu link; the installed hexud is {}",
+                        "left {}, not a hexu link; the installed hexu-server is {}",
                         link.display(),
                         self.link("hexud").display()
                     ));

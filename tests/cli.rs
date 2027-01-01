@@ -474,7 +474,7 @@ fn doctor_says_why_the_daemon_and_its_lock_cannot_be_read() {
     let lock = f.put("test home/paseo.pid", "{");
     let issues = f.data(&["doctor"])["issues"].to_string();
     for expected in [
-        "could not read the daemon status: hexud daemon status failed",
+        "could not read the daemon status: hexu-server daemon status failed",
         "child-error",
         "invalid daemon lock",
         "delete that file, then run hexu start",

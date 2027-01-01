@@ -9,7 +9,7 @@ Answer directly, verify claims against checkout docs or live command output when
 
 In a Hexu checkout, read the owning guide before answering:
 
-- `docs/guides/daemon.md`: `hexu` CLI, `hexud`, shared `~/.hexu/server/paseo` home, migration, updates, limits, SSH, local skills
+- `docs/guides/daemon.md`: `hexu` CLI, `hexu-server`, shared `~/.hexu/server/paseo` home, migration, updates, limits, SSH, local skills
 - `docs/guides/hexu-ui.md`: `hexu-ui`, connection, skills, Manager, settings
 - `docs/reference/backends.md`: daemon/UI compatibility, wire contracts
 
@@ -17,10 +17,10 @@ Elsewhere, or for upstream Paseo: `hexu schema`, `hexu --help`, and <https://pas
 
 ## Then topology
 
-Identify daemon and client before diagnosing versions, paths, providers, logs, updates, or connectivity. `hexu-ui` can connect to local `hexud`, Standard Paseo, and remote hosts at once.
+Identify daemon and client before diagnosing versions, paths, providers, logs, updates, or connectivity. `hexu-ui` can connect to local `hexu-server`, Standard Paseo, and remote hosts at once.
 
 1. **Where the daemon runs**
-   - **`hexud`:** managed by `hexu` under `~/.local/opt/hexu/` (or `HEXU_PREFIX`), home `~/.hexu/server/paseo`, one folder with `~/.paseo`.
+   - **`hexu-server`:** managed by `hexu` under `~/.local/opt/hexu/` (or `HEXU_PREFIX`), home `~/.hexu/server/paseo`, one folder with `~/.paseo`.
    - **Standard Paseo / Paseo Bun:** installed separately (npm/bun or Paseo Desktop), running against `PASEO_HOME` (default `~/.paseo`).
    - **Remote / SSH / Docker:** daemon, home, provider CLIs, credentials, and workspaces live on that machine or container.
 2. **How the client reaches it:** local (`ws://127.0.0.1:6767/ws`), SSH tunnel (`hexu ssh`), relay, or direct LAN, VPN, or Tailscale.
@@ -72,7 +72,7 @@ Read the narrowest useful log slice. Before sharing, redact credentials, pairing
 
 ## Escalate
 
-If unresolved, collect `hexu --version`, `hexud --version`, `hexu-ui` version, OS, install and connection methods, exact error, minimal reproduction, and a small redacted log excerpt.
+If unresolved, collect `hexu --version`, `hexu-server` version (`hexu status`), `hexu-ui` version, OS, install and connection methods, exact error, minimal reproduction, and a small redacted log excerpt.
 
 - Hexu: <https://github.com/hexuai/hexu/issues>
 - Upstream Paseo: <https://github.com/getpaseo/paseo/issues>

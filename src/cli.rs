@@ -207,7 +207,7 @@ fn help(words: &[String], p: &Paths) -> Result<String> {
             ),
         ]);
         return Ok(format!(
-            "hexu installs and runs hexud, its background service. It is experimental.\n\nUSAGE\n  hexu <command> [options]\n\nEXAMPLES\n{examples}\n\nCOMMANDS\n{list}\n\nOPTIONS\n{}\n\nENVIRONMENT\n  HEXU_PREFIX  where to install, now {}\n  HEXU_HOME    settings of hexu, and the daemon home in server/paseo, now {}\n  PASEO_HOME   another daemon home, if HEXU_HOME is not set. The home is now {}\n  HEXU_DEBUG   set to 1 for the stack trace of an error\n\nHelp for a command: hexu help <command>\nDocs: https://github.com/hexuai/hexu#install\nIssues: https://github.com/hexuai/hexu/issues",
+            "hexu installs and runs hexu-server, its background service. It is experimental.\n\nUSAGE\n  hexu <command> [options]\n\nEXAMPLES\n{examples}\n\nCOMMANDS\n{list}\n\nOPTIONS\n{}\n\nENVIRONMENT\n  HEXU_PREFIX  where to install, now {}\n  HEXU_HOME    settings of hexu, and the daemon home in server/paseo, now {}\n  PASEO_HOME   another daemon home, if HEXU_HOME is not set. The home is now {}\n  HEXU_DEBUG   set to 1 for the stack trace of an error\n\nHelp for a command: hexu help <command>\nDocs: https://github.com/hexuai/hexu#install\nIssues: https://github.com/hexuai/hexu/issues",
             opts(&[]),
             p.prefix.display(),
             paseo_home::hexu_home(&home()).display(),
@@ -370,7 +370,11 @@ impl Cli {
                         .clone()
                         .filter(|s| !s.is_empty() && (!target || !s.trim().is_empty()))
                         .ok_or_else(|| usage(format!("{key} needs a value")))?;
-                    let v = v.as_str();
+                    let v = match v.as_str() {
+                        // The former name, which older versions of hexu-ui and scripts pass.
+                        "hexud" if canonical == "--only" => "daemon",
+                        v => v,
+                    };
                     if opt["enum"].is_array() && !opt.arr("enum").iter().any(|x| x == v) {
                         return Err(usage(format!(
                             "{key} must be one of {}, not \"{v}\"",
@@ -594,6 +598,10 @@ mod tests {
             assert_eq!(c.arg("only"), target);
             assert!(c.has("check"));
         }
+        for command in ["update", "rollback"] {
+            assert!(parse(&[command, "--only", "hexud"]).is_ok(), "{command}");
+        }
+        assert!(parse(&["update", "--only", "other"]).is_err());
         for key in ["hexu", "ui", "daemon"] {
             let flag = format!("--only-{key}");
             assert_eq!(parse(&["update", &flag]).unwrap().arg("only"), key);

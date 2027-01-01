@@ -5,7 +5,7 @@ description: Build and manage trusted Hexu and Paseo-compatible plugins. Use whe
 
 Do the work yourself instead of sending the user to docs. Input: user request, conversation, and skill arguments.
 
-`hexud` runs `index.server.ts`; `hexu-ui` compiles client UIs (`index.client.tsx` or `index.hexu.tsx`). For `hexu-ui` widget support, Porffor compilation, and text previews, also read **hexu-ui-plugin**.
+`hexu-server` runs `index.server.ts`; `hexu-ui` compiles client UIs (`index.client.tsx` or `index.hexu.tsx`). For `hexu-ui` widget support, Porffor compilation, and text previews, also read **hexu-ui-plugin**.
 
 ## Read the contract first
 
@@ -99,7 +99,7 @@ hexu plugin update <id>
 hexu plugin remove <id>
 hexu plugins sync
 
-# Live daemon control (hexud and Paseo)
+# Live daemon control (hexu-server and Paseo)
 paseo plugin install /absolute/path/to/plugin
 paseo plugin ls
 paseo plugin reload <id>

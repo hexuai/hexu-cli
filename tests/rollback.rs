@@ -582,7 +582,7 @@ fn a_daemon_or_hexu_ui_that_was_rolled_back_is_not_installed_again() {
         let says = String::from_utf8_lossy(&done.stderr).into_owned();
         assert_eq!(parse(&done)["changed"], links_are_new, "{done:?}");
         assert!(
-            says.contains("left hexud as it is: v2 is skipped (it stopped)"),
+            says.contains("left hexu-server as it is: v2 is skipped (it stopped)"),
             "{says}"
         );
         assert!(

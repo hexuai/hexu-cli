@@ -298,7 +298,7 @@ fn set_remote(c: &Cli, p: &Paths, def: &Json, v: &str) -> Result {
         ));
     }
     let j: Json = serde_json::from_slice(&out.stdout).map_err(|_| {
-        error("daemon", "hexud daemon config did not answer with JSON")
+        error("daemon", "hexu-server daemon config did not answer with JSON")
             .hint(format!("verify the saved value with hexu config get {k}"))
     })?;
     if j["applied"] == false && j["message"].is_string() {

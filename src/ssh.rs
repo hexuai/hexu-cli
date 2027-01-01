@@ -379,7 +379,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         }
         Ok(String::from_utf8_lossy(&o.stdout).into())
     };
-    c.note(format!("checking hexud on {host}..."));
+    c.note(format!("checking hexu-server on {host}..."));
     let check =
         |action| ssh(&["--", host, include_str!("ssh/probe.sh")], action, 30).map(|s| probe(&s));
     let mut fields = check("probe")?;
@@ -391,11 +391,11 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
             return Err(if let Some(bin) = bin {
                 error(
                     "daemon",
-                    format!("hexud is installed on {host} ({bin}) but not running"),
+                    format!("hexu-server is installed on {host} ({bin}) but not running"),
                 )
                 .hint(format!("start it remotely with: hexu ssh {host} --bootstrap"))
             } else {
-                error("not_found", format!("hexud is not installed on {host}")).hint(format!(
+                error("not_found", format!("hexu-server is not installed on {host}")).hint(format!(
                     "install and start it via SSH with: hexu ssh {host} --bootstrap"
                 ))
             });
@@ -408,7 +408,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
                 180,
             )?;
         }
-        c.note(format!("starting hexud daemon on {host}..."));
+        c.note(format!("starting hexu-server on {host}..."));
         ssh(
             &["--", host, include_str!("ssh/start.sh")],
             "bootstrap start",
@@ -417,7 +417,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         fields = check("re-probe")?;
         if !running(&fields) {
             return Err(
-                error("daemon", format!("hexud failed to start on {host}"))
+                error("daemon", format!("hexu-server failed to start on {host}"))
                     .hint(format!("check remote daemon logs with: ssh {host} hexu logs")),
             );
         }
@@ -495,7 +495,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         file.display()
     );
     if bootstrap {
-        msg += "\nbootstrap: installed/started hexud on remote host"
+        msg += "\nbootstrap: installed/started hexu-server on remote host"
     }
     if opened {
         msg += "\nhexu-ui: opened"
