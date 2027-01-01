@@ -208,10 +208,8 @@ impl Net {
             .map(|(_, s)| s.to_string())
             .filter(|t| safe(t))
             .ok_or_else(|| {
-                error(
-                    "not_found",
-                    format!("{url}: no release found (HTTP {})", r.status().as_u16()),
-                )
+                error("not_found", format!("no release found for {repo}"))
+                    .hint(format!("see: {}/{repo}/releases", base()))
             })
     }
 }
@@ -241,7 +239,8 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
     };
     if hexu && cli_list.is_none() {
         if !daemon {
-            return Err(error("unavailable", "could not check hexu releases"));
+            return Err(error("unavailable", "could not check hexu releases")
+                .hint("check the network or GitHub API limit and try again"));
         }
         warn("could not check hexu releases, skipping CLI self-update")
     }
@@ -597,7 +596,7 @@ fn none_kept(p: &Paths, c: &Cli, tool: &str) -> Error {
             }),
     );
     if kept.is_empty() {
-        return e;
+        return e.hint(format!("an update of {tool} keeps the version that it replaces"));
     }
     e.hint(format!(
         "kept: {}",
@@ -802,16 +801,23 @@ fn transcribe(c: &Cli, dir: &Path) {
     }
 }
 
-fn local_copy(src: &Path, dest: &Path) -> Result {
+/// Checks that a local build and its checksum file are there.
+pub fn check_local(src: &Path) -> Result<PathBuf> {
     let check = PathBuf::from(format!("{}.sha256", src.display()));
     for f in [src, check.as_path()] {
         if !f.is_file() {
-            return Err(error(
-                "not_found",
-                format!("{} does not exist", f.display()),
-            ));
+            let e = error("not_found", format!("{} does not exist", f.display()));
+            return Err(if f == src {
+                e
+            } else {
+                e.hint("a local build needs its .sha256 file beside it: make dist writes both")
+            });
         }
     }
+    Ok(check)
+}
+fn local_copy(src: &Path, dest: &Path) -> Result {
+    let check = check_local(src)?;
     fs::copy(src, dest)?;
     if Some(sha(dest)?.as_str()) != fs::read_to_string(check)?.split_whitespace().next() {
         return Err(error(
@@ -1170,6 +1176,14 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let cli = !installing && only.is_none_or(|v| v == "hexu");
     let server = only.is_none_or(|v| v == "hexud");
     let ui = only.is_none_or(|v| v == "hexu-ui");
+    if c.has("check") && c.has("apply") {
+        return Err(usage("choose either --check or --apply"));
+    }
+    if c.has("appimage") && !ui {
+        return Err(usage(
+            "--appimage is for hexu-ui, which --only leaves out",
+        ));
+    }
     if c.has("appimage") && host() != "linux-x64" {
         return Err(error(
             "unsupported",
@@ -1279,9 +1293,9 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
                 "changed": changed,
             }),
             if changed {
-                format!("installed Paseo {label} in {}", path.display())
+                format!("installed hexud {label} in {}", path.display())
             } else {
-                format!("Paseo {label} is installed already")
+                format!("hexud {label} is installed already")
             },
         )?;
         if changed && p.managed_ui().is_some() {
@@ -1297,7 +1311,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let line = |name: &str, diff: bool, version: &str| {
         format!(
             "{name} {} {version}",
-            if diff { "updated to" } else { "is up to date:" }
+            if diff { "updated to" } else { "is up to date at" }
         )
     };
     let mut lines = vec![];
@@ -1308,7 +1322,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         ))
     }
     if server {
-        lines.push(line("Paseo", paseo_changed, &tag))
+        lines.push(line("hexud", paseo_changed, &tag))
     }
     if ui {
         lines.push(ui_tag.as_deref().map_or_else(

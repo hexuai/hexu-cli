@@ -165,7 +165,11 @@ fn endpoint(raw: &str) -> Result<Endpoint> {
         s => s,
     };
     let port = if addr.ends_with(']') || !addr.contains(':') {
-        if scheme == "ws" { 80 } else { 443 }
+        match scheme {
+            "wss" => 443,
+            _ if raw.contains("://") => 80,
+            _ => 6767,
+        }
     } else {
         authority
             .port_u16()
@@ -353,14 +357,14 @@ impl Session {
             (local.s("listen"), "paseo.pid listen")
         };
         let retry = if explicit.is_some() {
-            "Check the address and port, then try hexu term list --host HOST:PORT"
+            "check the address and port, then try hexu term list --host HOST:PORT"
         } else {
-            "Run hexu doctor for this daemon home, then hexu start if it is stopped"
+            "run hexu doctor for this daemon home, then hexu start if it is stopped"
         };
         let e = endpoint(raw).map_err(|mut e| {
             e.message = format!("{source}: {}", e.message);
             let hint = match e.hint.take() {
-                Some(detail) => format!("{detail}. {retry}"),
+                Some(detail) => format!("{detail}; {retry}"),
                 None => retry.into(),
             };
             e.hint(hint)
@@ -608,6 +612,8 @@ mod tests {
         for (s, uri) in [
             ("1234", "ws://127.0.0.1:1234/ws"),
             ("https://a:b%20c@host/foo?x", "wss://host:443/foo?x"),
+            ("box", "ws://box:6767/ws"),
+            ("ws://box", "ws://box:80/ws"),
             ("tcp://[::]:22", "ws://[::1]:22/ws"),
         ] {
             assert_eq!(endpoint(s).unwrap().uri, uri)

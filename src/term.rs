@@ -196,7 +196,7 @@ pub fn table(headers: &[&str], rows: Vec<Vec<String>>) -> String {
     let mut lines = vec![headers.iter().map(|v| v.to_string()).collect::<Vec<_>>()];
     lines.extend(rows);
     let widths = (0..headers.len())
-        .map(|i| lines.iter().map(|l| l[i].len()).max().unwrap())
+        .map(|i| lines.iter().map(|l| l[i].chars().count()).max().unwrap())
         .collect::<Vec<_>>();
     lines
         .iter()
@@ -213,6 +213,16 @@ pub fn table(headers: &[&str], rows: Vec<Vec<String>>) -> String {
                 .collect::<Vec<_>>()
                 .join("  ")
         })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+/// A table without headers.
+pub fn columns(rows: Vec<Vec<String>>) -> String {
+    let headers = vec![""; rows.first().map_or(0, Vec::len)];
+    table(&headers, rows)
+        .lines()
+        .skip(1)
+        .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n")
 }

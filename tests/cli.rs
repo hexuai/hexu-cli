@@ -192,7 +192,7 @@ fn the_schema_lists_every_output_field() {
     }
 }
 #[test]
-fn plugin_commands_answer_to_both_group_names() {
+fn group_aliases_and_defaults_appear_in_help() {
     let f = Fixture::new();
     assert_eq!(
         f.data(&["plugins", "list"]),
@@ -208,11 +208,62 @@ fn plugin_commands_answer_to_both_group_names() {
             assert!(help.contains(&format!("hexu {name}")), "{help}");
         }
     }
+    let help = String::from_utf8(f.run(&["help", "logs"]).stdout).unwrap();
+    assert!(help.contains("number of recent lines (default: 100)"), "{help}");
     let e = command_error(f.run(&["service", "bogus"]), 2);
     assert_eq!(e["message"], "unknown service action \"bogus\"");
     assert_eq!(e["hint"], "actions: status, install, enable, disable, start, stop, restart, remove, uninstall");
     let e = command_error(f.run(&["service", "statu"]), 2);
     assert_eq!(e["hint"], "did you mean: hexu service status");
+}
+#[test]
+fn commands_that_cannot_succeed_change_nothing() {
+    let f = Fixture::new();
+    for args in [
+        &["install", "/no/such/file"][..],
+        &["start"],
+        &["restart"],
+        &["service", "install"],
+    ] {
+        let o = f.cmd(args).env_remove("PASEO_HOME").output().unwrap();
+        assert_eq!(command_error(o, 3)["kind"], "not_found", "{args:?}");
+        assert_eq!(fs::read_dir(f.0.path()).unwrap().count(), 0, "{args:?}");
+    }
+}
+#[test]
+fn contradictory_or_ignored_arguments_are_refused() {
+    let f = Fixture::new();
+    for (args, message) in [
+        (
+            &["update", "--check", "--apply"][..],
+            "choose either --check or --apply",
+        ),
+        (
+            &["update", "--only", "hexud", "--appimage"],
+            "--appimage is for hexu-ui, which --only leaves out",
+        ),
+        (&["prune", "--keep", "0"], "--keep must be at least 1"),
+        (&["migrate", "--yes"], "--yes requires --fix"),
+        (
+            &["ssh", "box", "--list"],
+            "cannot combine <host> with --list",
+        ),
+        (
+            &["plugin", "add", "studio/tools", "--link"],
+            "--link requires a local directory",
+        ),
+        (
+            &["config", "set", "ugit", "maybe"],
+            "bad value \"maybe\" for ugit",
+        ),
+    ] {
+        let e = command_error(f.run(args), 2);
+        assert_eq!(e["message"], message);
+        assert!(e["hint"].is_string(), "{e}");
+    }
+    f.data(&["migrate", "--yes", "--dry-run"]);
+    let e = command_error(f.run(&["config", "set", "ugit", "true"]), 3);
+    assert_eq!(e["hint"], "run: hexu install");
 }
 #[test]
 fn errors_choose_format_before_validation() {
@@ -246,7 +297,7 @@ fn errors_choose_format_before_validation() {
         "prefix/opt/.hexu.lock",
         &format!("{}\n", std::process::id()),
     );
-    f.fails(&["start"], 12, "locked");
+    f.fails(&["prune"], 12, "locked");
 }
 
 #[test]
@@ -372,7 +423,7 @@ fn corrupt_config_and_lock_report_recovery_without_overwriting() {
     assert_eq!(fs::read(launcher).unwrap(), [0xff]);
     let lock = f.put("prefix/opt/.hexu.lock", "");
     fs::write(&lock, [0xff]).unwrap();
-    let e = command_error(f.run(&["start"]), 9);
+    let e = command_error(f.run(&["prune"]), 9);
     assert!(e["message"].as_str().unwrap().contains(".hexu.lock"));
     assert!(e["hint"].as_str().unwrap().contains("hexu doctor"));
     assert_eq!(fs::read(lock).unwrap(), [0xff]);
@@ -899,7 +950,10 @@ fn service_lifecycle_in_fake_user_manager() {
         f.data(&["service", "status"])["service"]["manager"],
         "systemd"
     );
-    f.data(&["service", "uninstall"]);
+    // The fake manager always reports the same state.
+    assert_eq!(f.data(&["service", "start"])["changed"], false);
+    assert_eq!(f.data(&["service", "restart"])["changed"], true);
+    assert_eq!(f.data(&["service", "uninstall"])["changed"], true);
     assert!(!unit.exists());
     let calls = read(f.path("commands"));
     assert!(calls.contains("--user enable hexu.service"));

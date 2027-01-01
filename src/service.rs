@@ -297,7 +297,7 @@ fn write_unit(p: &Paths, path: &Path, force: bool) -> Result {
                     return Err(error(
                         "io",
                         format!(
-                            "Failed to restore the unit from {}: {e}",
+                            "could not restore the unit from {}: {e}",
                             folder.keep().display()
                         ),
                     ));
@@ -340,9 +340,9 @@ fn manage(p: &Paths, action: &str, force: bool) -> Result {
                         message += &format!(" (ExecStart={exec})");
                     }
                     return Err(error("conflict", message).hint(if local && !dropins {
-                        "Use hexu service install --force to replace the unit or hexu migrate --apply to migrate it in place."
+                        "replace the unit with hexu service install --force, or migrate it in place with hexu migrate --apply"
                     } else {
-                        "Use hexu migrate --apply to migrate the installed unit."
+                        "migrate the installed unit with hexu migrate --apply"
                     }));
                 }
             }
@@ -500,6 +500,15 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             "--force is available only for hexu service install on Linux",
         ));
     }
+    #[cfg(windows)]
+    let running = || {
+        daemon::observe(p)
+            .ok()
+            .map(|reply| daemon::pid(&reply).is_some())
+    };
+    #[cfg(not(windows))]
+    let running = || None;
+    let before = (action != "status").then(|| status(running));
     if action != "status" {
         let _lock = matches!(action, "install" | "remove" | "uninstall")
             .then(|| p.lock())
@@ -509,17 +518,10 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         #[cfg(not(target_os = "linux"))]
         manage(p, action)?;
     }
-    #[cfg(windows)]
-    let running = || {
-        daemon::observe(p)
-            .ok()
-            .map(|reply| daemon::pid(&reply).is_some())
-    };
-    #[cfg(not(windows))]
-    let running = || None;
     let j = status(running);
+    let changed = matches!(action, "install" | "restart") || before.is_some_and(|b| b != j);
     c.emit(
-        json!({"service":j,"changed":action!="status"}),
+        json!({"service":j,"changed":changed}),
         status_text(&j),
     )
 }

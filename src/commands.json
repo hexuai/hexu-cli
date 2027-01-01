@@ -112,7 +112,7 @@
       "aliases": [
         "upgrade"
       ],
-      "description": "Update hexu, hexud and hexu-ui to the latest releases. Resolves hexu (hexu-v*), hexud (v*-hexu-*) and hexu-ui (hexu-ui-v*) independently. Pass --check to inspect available updates without installing, --only to update one component (ui, daemon, hexu, hexud, or hexu-ui), --apply to switch a running daemon (can interrupt active agents), or --appimage on Linux x64 to use the AppImage. Run hexu reload or hexu restart to switch a running daemon to the installed release.",
+      "description": "Update hexu, hexud and hexu-ui to the latest releases. Resolves hexu (hexu-v*), hexud (hexu-server-v*) and hexu-ui (hexu-ui-v*) independently. Pass --check to inspect available updates without installing, --only to update one component (ui, daemon, hexu, hexud, or hexu-ui), --apply to switch a running daemon (can interrupt active agents), or --appimage on Linux x64 to use the AppImage. Run hexu reload or hexu restart to switch a running daemon to the installed release.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -1222,7 +1222,7 @@
           "name": "--yes",
           "short": "-y",
           "type": "boolean",
-          "description": "apply fixes without asking for confirmation"
+          "description": "with --fix, apply fixes without asking for confirmation"
         },
         {
           "name": "--dry-run",
@@ -1677,14 +1677,14 @@
       ],
       "examples": [
         "hexu rollback",
-        "hexu rollback v0.23.0-hexu-1",
+        "hexu rollback hexu-server-v1.2.3-1",
         "hexu rollback --only hexu",
         "hexu rollback --only hexu-ui"
       ]
     },
     {
       "name": "prune",
-      "description": "Delete old Paseo releases, as an update does. Keeps the active release, the last 3 before it and releases in use.",
+      "description": "Delete old Paseo releases, as an update does. Keeps the active release, the last 3 before it (see --keep) and releases in use.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -1696,7 +1696,7 @@
         {
           "name": "--keep",
           "type": "integer",
-          "description": "how many releases before the active one stay (default: 3, at least 1)"
+          "description": "how many releases before the active one stay, at least 1 (default: 3)"
         }
       ],
       "errors": [
@@ -2226,7 +2226,7 @@
     },
     {
       "name": "skills list",
-      "description": "List installed and available bundled Hexu skills. Use skills update --check to check Git sources for changes.",
+      "description": "List installed and available bundled hexu skills. Use hexu skills update --check to check Git sources for changes.",
       "effects": "read_only",
       "mutating": false,
       "args": [],
@@ -2292,7 +2292,7 @@
         {
           "name": "--all",
           "type": "boolean",
-          "description": "select all skills"
+          "description": "install every skill of the source"
         },
         {
           "name": "--from",
@@ -2307,7 +2307,7 @@
         {
           "name": "--force",
           "type": "boolean",
-          "description": "allow replacing or removing a locally modified skill"
+          "description": "replace a locally modified skill"
         }
       ],
       "errors": [
@@ -2362,7 +2362,7 @@
         {
           "name": "--all",
           "type": "boolean",
-          "description": "select all skills"
+          "description": "update every installed skill, as without a name"
         },
         {
           "name": "--check",
@@ -2372,7 +2372,7 @@
         {
           "name": "--force",
           "type": "boolean",
-          "description": "allow replacing or removing a locally modified skill"
+          "description": "replace locally modified skills"
         }
       ],
       "errors": [
@@ -2435,7 +2435,7 @@
         {
           "name": "--force",
           "type": "boolean",
-          "description": "allow replacing or removing a locally modified skill"
+          "description": "remove a locally modified skill"
         }
       ],
       "errors": [
@@ -2717,7 +2717,7 @@
         {
           "name": "--force",
           "type": "boolean",
-          "description": "allow stopping a daemon from another installation"
+          "description": "allow reloading a daemon from another installation"
         }
       ],
       "errors": [
@@ -2855,7 +2855,7 @@
         {
           "name": "--force",
           "type": "boolean",
-          "description": "allow stopping a daemon from another installation"
+          "description": "allow restarting a daemon from another installation"
         }
       ],
       "errors": [
@@ -3290,7 +3290,7 @@
             "workspace-tasks",
             "update-channel"
           ],
-          "description": "setting to use"
+          "description": "setting to show"
         },
         {
           "name": "--home",
@@ -3379,7 +3379,7 @@
             "workspace-tasks",
             "update-channel"
           ],
-          "description": "setting to use"
+          "description": "setting to change"
         },
         {
           "name": "value",
@@ -3487,7 +3487,7 @@
             "workspace-tasks",
             "update-channel"
           ],
-          "description": "setting to use"
+          "description": "setting to reset"
         },
         {
           "name": "--home",
@@ -3572,7 +3572,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
@@ -3689,7 +3689,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
@@ -3770,7 +3770,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
@@ -3840,7 +3840,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
@@ -3916,7 +3916,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
@@ -3971,7 +3971,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
@@ -4005,7 +4005,7 @@
         {
           "name": "--orphans",
           "type": "boolean",
-          "description": "target orphaned detached terminal sessions"
+          "description": "stop all orphaned detached terminal sessions"
         },
         {
           "name": "--dry-run",
@@ -4025,7 +4025,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
@@ -4212,7 +4212,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
+          "description": "daemon endpoint: ws:// or wss:// URL, host[:port] (default port: 6767) or a socket path"
         }
       ],
       "errors": [
