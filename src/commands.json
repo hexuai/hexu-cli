@@ -43,6 +43,7 @@
     },
     {
       "name": "--version",
+      "short": "-V",
       "type": "boolean",
       "default": false,
       "description": "show the version of hexu"
@@ -58,7 +59,7 @@
         {
           "name": "file",
           "type": "path",
-          "description": "hexud from make dist"
+          "description": "local hexud build, as made by make dist"
         },
         {
           "name": "--appimage",
@@ -173,6 +174,7 @@
         "locked",
         "unsupported",
         "daemon",
+        "parse",
         "usage",
         "internal"
       ],
@@ -193,6 +195,18 @@
           "type": "string",
           "nullable": true,
           "description": "latest resolved release tag for hexu-ui"
+        },
+        {
+          "name": "current_tag",
+          "type": "string",
+          "nullable": true,
+          "description": "installed hexud release with --check"
+        },
+        {
+          "name": "current_hexu_ui_tag",
+          "type": "string",
+          "nullable": true,
+          "description": "installed hexu-ui release with --check"
         },
         {
           "name": "hexu_version",
@@ -218,6 +232,12 @@
           "name": "update_available",
           "type": "boolean",
           "description": "any requested update available with --check"
+        },
+        {
+          "name": "only",
+          "type": "string",
+          "nullable": true,
+          "description": "component named by --only, with --check"
         },
         {
           "name": "skipped",
@@ -260,6 +280,9 @@
     },
     {
       "name": "remove",
+      "aliases": [
+        "uninstall"
+      ],
       "description": "Delete the installed Paseo and hexu-ui, and their links. ~/.paseo, hexu and its settings stay. A running daemon keeps running; stop it first with: hexu stop",
       "effects": "idempotent",
       "mutating": true,
@@ -300,7 +323,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         },
         {
           "name": "--relay",
@@ -659,6 +682,216 @@
               "type": "integer",
               "nullable": true,
               "description": "total number of configured agent providers"
+            },
+            {
+              "name": "supervisor",
+              "type": "object",
+              "nullable": true,
+              "fields": [
+                {
+                  "name": "pid",
+                  "type": "integer"
+                },
+                {
+                  "name": "uptime_seconds",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "started_at",
+                  "type": "string",
+                  "nullable": true
+                },
+                {
+                  "name": "rss_bytes",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "swap_bytes",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "cpu_seconds",
+                  "type": "number",
+                  "nullable": true
+                },
+                {
+                  "name": "threads",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "open_fds",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "executable",
+                  "type": "string",
+                  "nullable": true
+                }
+              ],
+              "description": "supervisor process"
+            },
+            {
+              "name": "worker",
+              "type": "object",
+              "nullable": true,
+              "fields": [
+                {
+                  "name": "pid",
+                  "type": "integer"
+                },
+                {
+                  "name": "uptime_seconds",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "started_at",
+                  "type": "string",
+                  "nullable": true
+                },
+                {
+                  "name": "rss_bytes",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "swap_bytes",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "cpu_seconds",
+                  "type": "number",
+                  "nullable": true
+                },
+                {
+                  "name": "threads",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "open_fds",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "executable",
+                  "type": "string",
+                  "nullable": true
+                }
+              ],
+              "description": "worker process, null when the supervisor does its work"
+            },
+            {
+              "name": "owner_endpoint",
+              "type": "string",
+              "nullable": true,
+              "description": "private endpoint of the daemon owner"
+            },
+            {
+              "name": "extra_listeners",
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "other addresses that the daemon listens on"
+            },
+            {
+              "name": "log_path",
+              "type": "string",
+              "nullable": true
+            },
+            {
+              "name": "log_bytes",
+              "type": "integer",
+              "nullable": true,
+              "description": "size of the log file"
+            },
+            {
+              "name": "relay",
+              "type": "object",
+              "nullable": true,
+              "fields": [
+                {
+                  "name": "enabled",
+                  "type": "boolean"
+                },
+                {
+                  "name": "state",
+                  "type": "string",
+                  "nullable": true
+                },
+                {
+                  "name": "endpoint",
+                  "type": "string",
+                  "nullable": true
+                },
+                {
+                  "name": "use_tls",
+                  "type": "boolean",
+                  "nullable": true
+                },
+                {
+                  "name": "connected_clients",
+                  "type": "integer",
+                  "nullable": true
+                },
+                {
+                  "name": "last_error",
+                  "type": "string",
+                  "nullable": true
+                }
+              ]
+            },
+            {
+              "name": "tailscale",
+              "type": "object",
+              "nullable": true,
+              "fields": [
+                {
+                  "name": "state",
+                  "type": "string",
+                  "nullable": true
+                },
+                {
+                  "name": "ip",
+                  "type": "string",
+                  "nullable": true
+                },
+                {
+                  "name": "address",
+                  "type": "string",
+                  "nullable": true
+                }
+              ]
+            },
+            {
+              "name": "providers",
+              "type": "array",
+              "nullable": true,
+              "items": {
+                "type": "object",
+                "fields": [
+                  {
+                    "name": "name",
+                    "type": "string"
+                  },
+                  {
+                    "name": "available",
+                    "type": "boolean"
+                  },
+                  {
+                    "name": "error",
+                    "type": "string",
+                    "nullable": true
+                  }
+                ]
+              }
             }
           ]
         }
@@ -871,8 +1104,19 @@
         {
           "name": "action",
           "type": "string",
+          "enum": [
+            "status",
+            "install",
+            "enable",
+            "disable",
+            "start",
+            "stop",
+            "restart",
+            "remove",
+            "uninstall"
+          ],
           "default": "status",
-          "description": "status, install, enable, disable, start, stop, restart, remove or uninstall"
+          "description": "what to do (uninstall is the same as remove)"
         },
         {
           "name": "--home",
@@ -890,6 +1134,7 @@
         "daemon",
         "conflict",
         "locked",
+        "not_found",
         "usage",
         "internal"
       ],
@@ -1000,6 +1245,9 @@
         "daemon",
         "conflict",
         "locked",
+        "not_found",
+        "parse",
+        "unsupported",
         "usage",
         "internal"
       ],
@@ -1273,7 +1521,7 @@
     },
     {
       "name": "logs",
-      "description": "Read the selected daemon’s log file. With --follow, JSON output is one record per chunk.",
+      "description": "Read the selected daemon's log file. With --follow, JSON output is one record per chunk.",
       "effects": "read_only",
       "mutating": false,
       "args": [
@@ -1504,6 +1752,9 @@
     },
     {
       "name": "plugin discover",
+      "aliases": [
+        "plugins discover"
+      ],
       "description": "Preview plugin manifests without executing plugin code.",
       "effects": "read_only",
       "mutating": false,
@@ -1539,7 +1790,77 @@
           "name": "plugins",
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "name",
+                "type": "string"
+              },
+              {
+                "name": "version",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "description",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "relativePath",
+                "type": "string",
+                "description": "folder inside the source"
+              },
+              {
+                "name": "manifestFile",
+                "type": "string"
+              },
+              {
+                "name": "adapter",
+                "type": "string"
+              },
+              {
+                "name": "hasServer",
+                "type": "boolean"
+              },
+              {
+                "name": "hasClient",
+                "type": "boolean"
+              },
+              {
+                "name": "permissions",
+                "type": "array",
+                "nullable": true
+              },
+              {
+                "name": "capabilities",
+                "type": "array",
+                "nullable": true
+              },
+              {
+                "name": "managerActions",
+                "type": "array",
+                "nullable": true
+              },
+              {
+                "name": "actions",
+                "type": "array",
+                "nullable": true
+              },
+              {
+                "name": "fingerprint",
+                "type": "string",
+                "description": "value for plugin add --expect"
+              },
+              {
+                "name": "installed",
+                "type": "boolean"
+              }
+            ]
           }
         },
         {
@@ -1553,6 +1874,9 @@
     },
     {
       "name": "plugin add",
+      "aliases": [
+        "plugins add"
+      ],
       "description": "Copy one trusted plugin into the selected home. New plugins start disabled unless enabled explicitly.",
       "effects": "idempotent",
       "mutating": true,
@@ -1637,6 +1961,9 @@
     },
     {
       "name": "plugin list",
+      "aliases": [
+        "plugins list"
+      ],
       "description": "List configured plugins and external plugin sources.",
       "effects": "read_only",
       "mutating": false,
@@ -1661,7 +1988,38 @@
           "name": "plugins",
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "enabled",
+                "type": "boolean"
+              },
+              {
+                "name": "path",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "source",
+                "type": "string",
+                "nullable": true,
+                "description": "where hexu plugin add took it from; null if installed otherwise"
+              },
+              {
+                "name": "relativePath",
+                "type": "string",
+                "nullable": true,
+                "description": "folder inside the source"
+              },
+              {
+                "name": "linked",
+                "type": "boolean"
+              }
+            ]
           }
         }
       ],
@@ -1671,6 +2029,9 @@
     },
     {
       "name": "plugin update",
+      "aliases": [
+        "plugins update"
+      ],
       "description": "Refresh an external plugin from its saved source and path.",
       "effects": "idempotent",
       "mutating": true,
@@ -1725,6 +2086,9 @@
     },
     {
       "name": "plugin remove",
+      "aliases": [
+        "plugins remove"
+      ],
       "description": "Remove an externally installed plugin or unlink its source.",
       "effects": "idempotent",
       "mutating": true,
@@ -1779,6 +2143,9 @@
     },
     {
       "name": "plugins sync",
+      "aliases": [
+        "plugin sync"
+      ],
       "description": "Seed or refresh bundled Paseo plugins for the selected home. Copies bundled plugins from the active release into <home>/plugins and registers newly seeded ones in config.json. Existing user-installed plugins and removed bundled plugins are left untouched.",
       "effects": "idempotent",
       "mutating": true,
@@ -1865,7 +2232,8 @@
       "args": [],
       "errors": [
         "io",
-        "usage"
+        "usage",
+        "internal"
       ],
       "cardinality": "single",
       "output_fields": [
@@ -1948,7 +2316,8 @@
         "timeout",
         "io",
         "locked",
-        "usage"
+        "usage",
+        "internal"
       ],
       "cardinality": "single",
       "output_fields": [
@@ -2012,7 +2381,8 @@
         "timeout",
         "io",
         "locked",
-        "usage"
+        "usage",
+        "internal"
       ],
       "cardinality": "single",
       "output_fields": [
@@ -2073,7 +2443,8 @@
         "conflict",
         "io",
         "locked",
-        "usage"
+        "usage",
+        "internal"
       ],
       "cardinality": "single",
       "output_fields": [
@@ -2355,6 +2726,8 @@
         "io",
         "conflict",
         "locked",
+        "parse",
+        "unsupported",
         "usage",
         "internal"
       ],
@@ -2646,6 +3019,7 @@
         "unavailable",
         "daemon",
         "io",
+        "locked",
         "usage",
         "internal"
       ],
@@ -3019,6 +3393,9 @@
         "parse",
         "io",
         "daemon",
+        "not_found",
+        "locked",
+        "unsupported",
         "usage",
         "internal"
       ],
@@ -3116,6 +3493,8 @@
         "parse",
         "io",
         "daemon",
+        "not_found",
+        "locked",
         "usage",
         "internal"
       ],
@@ -3176,7 +3555,7 @@
         {
           "name": "--workspace",
           "type": "string",
-          "description": "filter or target a workspace ID"
+          "description": "only this workspace ID"
         },
         {
           "name": "--home",
@@ -3186,7 +3565,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3293,7 +3672,7 @@
         {
           "name": "--workspace",
           "type": "string",
-          "description": "filter or target a workspace ID"
+          "description": "workspace ID to run in (default: the one of the working directory)"
         },
         {
           "name": "--home",
@@ -3303,7 +3682,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3384,7 +3763,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3454,7 +3833,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3501,7 +3880,7 @@
     },
     {
       "name": "term send",
-      "description": "Send keystrokes or text input to a running terminal. Recognizes standalone key tokens (Enter, Tab, Escape, BSpace, C-c, C-d, Up, Down, Left, Right) unless --literal is set.",
+      "description": "Send keystrokes or text input to a running terminal. Recognizes standalone key tokens (Enter, Tab, Escape or Esc, Space, BSpace, Up, Down, Left, Right, C-a, C-c, C-d, C-e, C-k, C-l, C-u, C-z) unless --literal is set.",
       "effects": "non_idempotent",
       "mutating": true,
       "args": [
@@ -3530,7 +3909,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3585,7 +3964,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3629,7 +4008,7 @@
         {
           "name": "--workspace",
           "type": "string",
-          "description": "filter or target a workspace ID"
+          "description": "only this workspace ID"
         },
         {
           "name": "--home",
@@ -3639,7 +4018,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3684,6 +4063,49 @@
           "type": "integer",
           "nullable": true,
           "description": "number of orphaned sessions reaped"
+        },
+        {
+          "name": "items",
+          "type": "array",
+          "nullable": true,
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "label",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "workspace_id",
+                "type": "string",
+                "nullable": true
+              },
+              {
+                "name": "cwd",
+                "type": "string"
+              },
+              {
+                "name": "reason",
+                "type": "string",
+                "enum": [
+                  "daemon_orphaned",
+                  "dead_client",
+                  "missing_workspace",
+                  "detached"
+                ]
+              },
+              {
+                "name": "killed",
+                "type": "boolean"
+              }
+            ]
+          },
+          "description": "orphaned sessions, with --orphans"
         }
       ],
       "examples": [
@@ -3706,12 +4128,12 @@
         {
           "name": "--agent",
           "type": "string",
-          "description": "filter events by agent ID or prefix"
+          "description": "only this agent ID or prefix"
         },
         {
           "name": "--workspace",
           "type": "string",
-          "description": "filter or target a workspace ID"
+          "description": "only this workspace ID or prefix"
         },
         {
           "name": "--home",
@@ -3721,7 +4143,7 @@
         {
           "name": "--host",
           "type": "string",
-          "description": "Paseo daemon endpoint (ws://, wss://, host:port, or unix socket)"
+          "description": "daemon endpoint (ws://, wss://, host:port or a socket path)"
         }
       ],
       "errors": [
@@ -3817,10 +4239,17 @@
       "effects": "read_only",
       "mutating": false,
       "args": [],
-      "errors": ["io", "usage", "internal"],
+      "errors": [
+        "io",
+        "usage",
+        "internal"
+      ],
       "output_kind": "opaque",
       "media_type": "text/plain",
-      "examples": ["hexu --version", "hexu version"]
+      "examples": [
+        "hexu --version",
+        "hexu version"
+      ]
     },
     {
       "name": "computer-use",
@@ -3828,10 +4257,61 @@
       "effects": "read_only",
       "mutating": false,
       "args": [],
-      "errors": ["io", "usage", "internal"],
+      "errors": [
+        "io",
+        "usage",
+        "internal"
+      ],
       "cardinality": "single",
-      "output_fields": [{"name": "computer_use", "type": "array", "items": {"type": "object"}}],
-      "examples": ["hexu computer-use", "hexu computer-use --json"]
+      "output_fields": [
+        {
+          "name": "computer_use",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "target",
+                "type": "string",
+                "description": "this-computer or private-desktop"
+              },
+              {
+                "name": "label",
+                "type": "string"
+              },
+              {
+                "name": "state",
+                "type": "string",
+                "description": "ok, warning, missing or blocked"
+              },
+              {
+                "name": "detail",
+                "type": "string"
+              },
+              {
+                "name": "command",
+                "type": "string",
+                "nullable": true,
+                "description": "shell command that fixes it"
+              },
+              {
+                "name": "action",
+                "type": "string",
+                "nullable": true,
+                "description": "action of the Computer Use plugin that fixes it"
+              }
+            ]
+          }
+        }
+      ],
+      "examples": [
+        "hexu computer-use",
+        "hexu computer-use --json"
+      ]
     },
     {
       "name": "help",
@@ -3873,25 +4353,25 @@
       "kind": "not_found",
       "exit_code": 3,
       "retryable": false,
-      "description": "Paseo is not installed, or a file or release does not exist."
+      "description": "Paseo is not installed, or a file, release, plugin, skill, terminal or remote daemon does not exist."
     },
     {
       "kind": "conflict",
       "exit_code": 4,
       "retryable": false,
-      "description": "bin/hexud belongs to something else, or the command would stop itself."
+      "description": "Something else owns the file, plugin, service or daemon, the target is ambiguous, or the command would stop itself."
     },
     {
       "kind": "unavailable",
       "exit_code": 5,
       "retryable": true,
-      "description": "GitHub could not be reached or refused the request."
+      "description": "GitHub, the daemon or the SSH host could not be reached or refused the request."
     },
     {
       "kind": "timeout",
       "exit_code": 6,
       "retryable": true,
-      "description": "The download stalled."
+      "description": "A download, clone or wait took too long."
     },
     {
       "kind": "checksum",
@@ -3903,7 +4383,7 @@
       "kind": "parse",
       "exit_code": 8,
       "retryable": false,
-      "description": "The config file is not valid."
+      "description": "A settings or state file is not valid."
     },
     {
       "kind": "io",
@@ -3915,13 +4395,13 @@
       "kind": "unsupported",
       "exit_code": 10,
       "retryable": false,
-      "description": "The chosen sandbox does not work on this system."
+      "description": "The requested feature does not work on this system."
     },
     {
       "kind": "daemon",
       "exit_code": 11,
       "retryable": false,
-      "description": "The hexud daemon command failed."
+      "description": "The daemon refused or failed the request."
     },
     {
       "kind": "locked",

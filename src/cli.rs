@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 static SPEC: LazyLock<Json> = LazyLock::new(|| {
     let mut raw = Vec::new();
     flate2::read::DeflateDecoder::new(
@@ -62,13 +62,66 @@ pub fn closest<'a>(word: &str, known: &[&'a str]) -> Option<&'a str> {
         .filter(|x| x.0 <= (word.len() / 3).max(1))
         .map(|x| x.1)
 }
-fn unknown(s: &str) -> Error {
-    let all = commands()
+/// The names of a command, its own first.
+fn names(c: &Json) -> impl Iterator<Item = &str> {
+    std::iter::once(name(c)).chain(c.arr("aliases").iter().filter_map(Json::as_str))
+}
+/// The commands below `q`, under any of their names.
+fn group(q: &str) -> Vec<&'static Json> {
+    let q = format!("{q} ");
+    commands()
         .iter()
-        .flat_map(|c| std::iter::once(name(c)).chain(strings(c.arr("aliases"))))
-        .collect::<Vec<_>>();
-    usage(format!("unknown command \"{s}\""))
-        .hint(closest(s, &all).map_or("see: hexu help".into(), |v| format!("did you mean: hexu {v}")))
+        .filter(|c| names(c).any(|n| n.starts_with(&q)))
+        .collect()
+}
+fn unknown(words: &[String]) -> Error {
+    let first = words[0].as_str();
+    let below = group(first);
+    let shown = words[..words.len().min(2)].join(" ");
+    let found = if below.is_empty() {
+        let all = commands().iter().flat_map(names).collect::<Vec<_>>();
+        closest(&shown, &all)
+            .or_else(|| closest(first, &all))
+            .map(String::from)
+    } else {
+        let prefix = format!("{first} ");
+        let all = below
+            .iter()
+            .flat_map(|c| names(c))
+            .filter_map(|n| n.strip_prefix(&prefix))
+            .collect::<Vec<_>>();
+        words
+            .get(1)
+            .and_then(|w| closest(w, &all))
+            .map(|v| format!("{first} {v}"))
+    };
+    usage(format!("unknown command \"{shown}\"")).hint(match found {
+        Some(v) => format!("did you mean: hexu {v}"),
+        None if below.is_empty() => "see: hexu help".into(),
+        None => format!("see: hexu {first} --help"),
+    })
+}
+/// Splits joined short options: `-fn5` into `-f` and `-n=5`.
+fn split_short(arg: &str, lookup: impl Fn(&str) -> Option<&'static Json>) -> Option<Vec<String>> {
+    let letters = arg.strip_prefix('-').filter(|s| !s.starts_with('-'))?;
+    let mut out = vec![];
+    for (i, ch) in letters.char_indices() {
+        let key = format!("-{ch}");
+        let tail = &letters[i + ch.len_utf8()..];
+        if lookup(&key)?.s("type") != "boolean" {
+            out.push(if tail.is_empty() {
+                key
+            } else {
+                format!("{key}={}", tail.strip_prefix('=').unwrap_or(tail))
+            });
+            break;
+        }
+        if tail.starts_with('=') {
+            return None;
+        }
+        out.push(key);
+    }
+    Some(out)
 }
 fn synopsis(c: &Json) -> String {
     let mut out = format!("hexu {}", name(c));
@@ -131,31 +184,33 @@ fn help(words: &[String], p: &Paths) -> Result<String> {
     if words.is_empty() {
         let list = table(commands().iter().map(|j| {
             (
-                (if name(j) == "update" {
-                    "update, upgrade"
-                } else {
-                    name(j)
-                })
-                .into(),
+                names(j)
+                    .filter(|n| {
+                        *n == name(j) || !n.contains(' ') && !name(j).starts_with(&format!("{n} "))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 title(j).into(),
             )
         }));
         let examples = table([
             ("hexu install".into(), "install the latest release".into()),
             ("hexu start".into(), "start the daemon".into()),
-            ("hexu config set memory 16G".into(), "limit its memory".into()),
+            (
+                "hexu config set memory 16G".into(),
+                "limit its memory".into(),
+            ),
         ]);
         return Ok(format!(
-            "hexu installs and runs hexud, its background service. It is experimental and currently runs Paseo.\n\nUSAGE\n  hexu <command> [options]\n\nEXAMPLES\n{examples}\n\nCOMMANDS\n{list}\n\nOPTIONS\n{}\n\nENVIRONMENT\n  HEXU_PREFIX  where to install, now {}\n  HEXU_DEBUG   set to 1 for the stack trace of an error\n\nHelp for a command: hexu help <command>\nDocs: https://github.com/maci0/hexu#install\nIssues: https://github.com/maci0/hexu/issues",
+            "hexu installs and runs hexud, its background service. It is experimental and currently runs Paseo.\n\nUSAGE\n  hexu <command> [options]\n\nEXAMPLES\n{examples}\n\nCOMMANDS\n{list}\n\nOPTIONS\n{}\n\nENVIRONMENT\n  HEXU_PREFIX  where to install, now {}\n  HEXU_HOME    settings of hexu, now {}\n  PASEO_HOME   daemon home, now {}\n  HEXU_DEBUG   set to 1 for the stack trace of an error\n\nHelp for a command: hexu help <command>\nDocs: https://github.com/maci0/hexu#install\nIssues: https://github.com/maci0/hexu/issues",
             opts(&[]),
-            p.prefix.display()
+            p.prefix.display(),
+            paseo_home::hexu_home(&home()).display(),
+            p.home.display()
         ));
     }
     let q = words.join(" ");
-    let group = commands()
-        .iter()
-        .filter(|c| name(c).starts_with(&format!("{q} ")))
-        .collect::<Vec<_>>();
+    let group = group(&q);
     if let Some(first) = group.first() {
         return Ok(format!(
             "COMMANDS\n{}\n\nHelp for one: hexu help {}",
@@ -163,7 +218,7 @@ fn help(words: &[String], p: &Paths) -> Result<String> {
             name(first)
         ));
     }
-    let (cmd, _) = find_exact(words).ok_or_else(|| unknown(&q))?;
+    let (cmd, _) = find_exact(words).ok_or_else(|| unknown(words))?;
     let mut msg = format!(
         "{}\n\nUSAGE\n  {}\n\nEXAMPLES\n  {}",
         cmd.s("description"),
@@ -219,7 +274,7 @@ impl Cli {
                 known.push(arg)
             }
         }
-        let lookup = |k: &str| {
+        let lookup = |k: &str| -> Option<&'static Json> {
             known
                 .iter()
                 .copied()
@@ -231,38 +286,46 @@ impl Cli {
         // Determine output even when an earlier argument is invalid.
         for scan in [true, false] {
             words.clear();
-            let mut it = argv.iter().peekable();
-            while let Some(a) = it.next() {
+            let mut it = VecDeque::from(argv.clone());
+            while let Some(mut a) = it.pop_front() {
                 if a == "--" {
-                    words.extend(it.cloned());
+                    words.extend(it);
                     break;
                 }
                 if a == "-" || !a.starts_with('-') {
-                    words.push(a.clone());
+                    words.push(a);
                     if words.len() == 3 && words[0] == "term" && words[1] == "run" {
-                        words.extend(it.cloned());
+                        words.extend(it);
                         break;
                     }
                     continue;
                 }
-                let (mut key, mut value) = a
-                    .split_once('=')
-                    .map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
-                if let Some(v) = key.strip_prefix("-o")
-                    && !v.is_empty()
-                    && v.bytes().all(|b| b.is_ascii_lowercase())
-                {
-                    key = "-o";
-                    value = Some(v)
+                if let Some(mut parts) = split_short(&a, lookup) {
+                    a = parts.remove(0);
+                    for part in parts.into_iter().rev() {
+                        it.push_front(part)
+                    }
                 }
+                let (key, mut value) = a
+                    .split_once('=')
+                    .map_or((a.as_str(), None), |(k, v)| (k, Some(v.to_owned())));
                 let Some(opt) = lookup(key) else {
                     if scan {
                         continue;
                     }
-                    return Err(usage(format!("unknown option {key}")).hint(
-                        closest(key, &known.iter().map(|v| name(v)).collect::<Vec<_>>())
-                            .map_or("see: hexu help".into(), |v| format!("did you mean: {v}")),
-                    ));
+                    let options = commands()
+                        .iter()
+                        .filter(|c| self.command.is_empty() || name(c) == self.command)
+                        .flat_map(|c| c.arr("args"))
+                        .chain(globals())
+                        .map(name)
+                        .filter(|n| n.starts_with('-'))
+                        .collect::<Vec<_>>();
+                    let e = usage(format!("unknown option {key}"));
+                    return Err(match closest(key, &options) {
+                        Some(v) => e.hint(format!("did you mean: {v}")),
+                        None => e,
+                    });
                 };
                 let canonical = name(opt);
                 let ty = opt.s("type");
@@ -276,19 +339,19 @@ impl Cli {
                     if value.is_some() {
                         return Err(usage(format!("{key} takes no value")));
                     }
-                    value = Some("true")
+                    value = Some("true".into())
                 } else {
                     let target = matches!(key, "--home" | "--host");
                     if value.is_none()
-                        && it
-                            .peek()
-                            .is_some_and(|s| s.as_str() == "-" || !s.starts_with('-'))
+                        && it.front().is_some_and(|s| {
+                            s == "-" || !s.starts_with('-') || s.parse::<f64>().is_ok()
+                        })
                     {
-                        value = it.next().map(String::as_str)
+                        value = it.pop_front()
                     }
                     if scan {
                         if canonical == "--output" {
-                            match value {
+                            match value.as_deref() {
                                 Some("auto") => self.json = auto_json,
                                 Some("json") => self.json = true,
                                 Some("text") => self.json = false,
@@ -298,11 +361,13 @@ impl Cli {
                         continue;
                     }
                     let v = value
+                        .clone()
                         .filter(|s| !s.is_empty() && (!target || !s.trim().is_empty()))
                         .ok_or_else(|| usage(format!("{key} needs a value")))?;
+                    let v = v.as_str();
                     if opt["enum"].is_array() && !opt.arr("enum").iter().any(|x| x == v) {
                         return Err(usage(format!(
-                            "{key} is {}, not \"{v}\"",
+                            "{key} must be one of {}, not \"{v}\"",
                             strings(opt.arr("enum")).join(", ")
                         )));
                     }
@@ -316,8 +381,14 @@ impl Cli {
                         return Err(usage(format!("{key} needs a positive number")));
                     }
                 }
-                self.args
-                    .insert(canonical[2..].into(), value.unwrap().into());
+                self.args.insert(canonical[2..].into(), value.unwrap());
+            }
+            // Errors about options name the command, which is known only after the scan.
+            if scan {
+                if words.first().is_some_and(|w| w == "settings") {
+                    words[0] = "config".into()
+                }
+                self.command = find(&words).map_or(String::new(), |(c, _)| name(c).into())
             }
         }
         self.quiet = self.has("quiet");
@@ -344,19 +415,11 @@ impl Cli {
             return Ok(());
         }
         let (cmd, n) = found.ok_or_else(|| {
-            let group = &words[0];
-            if commands()
-                .iter()
-                .any(|c| name(c).starts_with(&format!("{group} ")))
-            {
-                let err = if words.len() == 1 {
-                    usage(format!("missing subcommand for hexu {group}"))
-                } else {
-                    unknown(&words.join(" "))
-                };
-                err.hint(format!("see: hexu {group} --help"))
+            if words.len() == 1 && !group(&words[0]).is_empty() {
+                usage(format!("missing subcommand for hexu {}", words[0]))
+                    .hint(format!("see: hexu {} --help", words[0]))
             } else {
-                unknown(&words.join(" "))
+                unknown(&words)
             }
         })?;
         self.command = name(cmd).into();
@@ -371,7 +434,7 @@ impl Cli {
                         .map_or(format!("get {k}"), |v| format!("set {k} {v}"))
                 )));
             }
-            return Err(unknown(&q));
+            return Err(unknown(&words));
         }
         if matches!(name(cmd), "schema" | "help") {
             self.words = rest.to_vec();
@@ -380,12 +443,11 @@ impl Cli {
             }
             return Ok(());
         }
-        let invalid = |msg: String| usage(msg).hint(format!("see: hexu {} --help", name(cmd)));
         let mut positionals = Vec::new();
         let mut tail = rest;
         for a in cmd.arr("args").iter().filter(|a| !name(a).starts_with('-')) {
             if a.yes("required") && tail.is_empty() {
-                return Err(invalid(format!("missing <{}>", name(a))));
+                return Err(usage(format!("missing <{}>", name(a))));
             }
             if a.s("type").ends_with("[]") {
                 self.words = tail.to_vec();
@@ -398,12 +460,12 @@ impl Cli {
             }
         }
         if let Some(extra) = tail.first() {
-            return Err(invalid(format!("unexpected argument \"{extra}\"")));
+            return Err(usage(format!("unexpected argument \"{extra}\"")));
         }
         for a in &known[globals().len()..] {
             let k = name(a);
             if self.has(&k[2..]) && !cmd.arr("args").iter().any(|v| name(v) == k) {
-                return Err(invalid(format!("hexu {} takes no {k}", name(cmd))));
+                return Err(usage(format!("hexu {} takes no {k}", name(cmd))));
             }
         }
         self.args.extend(positionals);
@@ -430,11 +492,11 @@ impl Cli {
         list.retain(|j| {
             q.is_empty()
                 || name(j) == q
-                || name(j).starts_with(&format!("{q} "))
+                || names(j).any(|n| n.starts_with(&format!("{q} ")))
                 || exact == Some(name(j))
         });
         if list.is_empty() {
-            return Err(unknown(&q));
+            return Err(unknown(&self.words));
         }
         for j in list {
             j.as_object_mut().unwrap().shift_remove("examples");
@@ -459,7 +521,11 @@ impl Cli {
     }
     pub fn report(&self, mut e: Error) -> i32 {
         if e.kind == "usage" && e.hint.is_none() {
-            e.hint = Some("see: hexu --help".into());
+            e.hint = Some(if self.command.is_empty() {
+                "see: hexu --help".into()
+            } else {
+                format!("see: hexu {} --help", self.command)
+            });
         }
         if var("HEXU_DEBUG").is_some() {
             eprintln!("{e:?}\n{}", std::backtrace::Backtrace::force_capture())
@@ -546,6 +612,56 @@ mod tests {
         assert!(parse(&["ssh", "host", "--host", "second"]).is_err());
         assert!(parse(&["pair", "--home", "   "]).is_err());
         assert!(parse(&["logs", "--lines", "9007199254740992"]).is_err());
+    }
+    #[test]
+    fn joined_short_options() {
+        for args in [
+            &["logs", "-fn5"][..],
+            &["logs", "-fn", "5"],
+            &["logs", "-fn=5"],
+            &["logs", "-f", "-n5"],
+        ] {
+            let c = parse(args).unwrap();
+            assert!(c.has("follow"), "{args:?}");
+            assert_eq!(c.arg("lines"), "5", "{args:?}");
+        }
+        assert!(parse(&["status", "-qojson"]).unwrap().json);
+        for args in [["logs", "-fx"], ["logs", "-q=1"]] {
+            assert!(parse(&args).is_err(), "{args:?}");
+        }
+    }
+    #[test]
+    fn hints_fit_the_command() {
+        for (args, hint) in [
+            (
+                &["skills", "instal"][..],
+                "did you mean: hexu skills install",
+            ),
+            (&["skill", "list"], "did you mean: hexu skills list"),
+            (&["statsu", "x"], "did you mean: hexu status"),
+            (&["config", "foo"], "see: hexu config --help"),
+            (&["nothing", "close"], "see: hexu help"),
+            (&["logs", "--folow"], "did you mean: --follow"),
+            (&["--jsno", "status"], "did you mean: --json"),
+            (&["-help"], "did you mean: --help"),
+        ] {
+            assert_eq!(
+                parse(args).unwrap_err().hint.as_deref(),
+                Some(hint),
+                "{args:?}"
+            );
+        }
+        // `report` completes errors without a hint from the command.
+        let mut cli = Cli::default();
+        let args = ["settings", "set", "--home"].map(String::from);
+        let e = cli.parse(args.into()).unwrap_err();
+        assert!(e.hint.is_none());
+        assert_eq!(cli.command, "config set");
+    }
+    #[test]
+    fn negative_numbers_are_values() {
+        let e = parse(&["term", "wait", "x", "--timeout", "-1"]).unwrap_err();
+        assert_eq!(e.message, "--timeout needs a positive number");
     }
     #[test]
     fn exit_codes_are_unique_and_contiguous() {

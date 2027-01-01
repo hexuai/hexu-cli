@@ -471,23 +471,28 @@ fn manage(p: &Paths, action: &str) -> Result {
         ),
     }
 }
+const ACTIONS: &[&str] = &[
+    "status",
+    "install",
+    "enable",
+    "disable",
+    "start",
+    "stop",
+    "restart",
+    "remove",
+    "uninstall",
+];
 pub fn command(c: &Cli, p: &Paths) -> Result {
     let action = c.get("action").unwrap_or("status");
-    if !matches!(
-        action,
-        "status"
-            | "enable"
-            | "disable"
-            | "install"
-            | "remove"
-            | "uninstall"
-            | "start"
-            | "stop"
-            | "restart"
-    ) {
-        return Err(usage(
-            "usage: hexu service [status|install|enable|disable|start|stop|restart|remove] [options]",
-        ));
+    if !ACTIONS.contains(&action) {
+        return Err(
+            usage(format!("unknown service action \"{action}\"")).hint(
+                cli::closest(action, ACTIONS).map_or_else(
+                    || format!("actions: {}", ACTIONS.join(", ")),
+                    |s| format!("did you mean: hexu service {s}"),
+                ),
+            ),
+        );
     }
     let force = c.has("force");
     if force && (action != "install" || !cfg!(target_os = "linux")) {
@@ -545,6 +550,13 @@ fn status_text(j: &Json) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_schema_lists_the_actions() {
+        let spec: Json = serde_json::from_str(include_str!("commands.json")).unwrap();
+        let service = spec.arr("commands").iter().find(|c| c["name"] == "service");
+        assert_eq!(service.unwrap()["args"][0]["enum"], json!(ACTIONS));
+    }
 
     #[test]
     fn scheduled_task_reports_boot_and_daemon_state_independently() {
