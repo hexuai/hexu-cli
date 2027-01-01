@@ -127,6 +127,93 @@ fn schema_help_and_aliases() {
     assert_eq!(f.run(&["--help"]).stdout, f.run(&["help"]).stdout);
     assert_eq!(f.data(&["settings"]), f.data(&["config", "list"]));
 }
+/// The fields of `value` that `fields` of the schema does not list.
+fn undocumented(value: &Value, fields: &Value, at: &str, out: &mut Vec<String>) {
+    for (key, value) in value.as_object().into_iter().flatten() {
+        let at = format!("{at}.{key}");
+        let Some(field) = fields
+            .as_array()
+            .and_then(|f| f.iter().find(|f| f["name"] == key.as_str()))
+        else {
+            out.push(at);
+            continue;
+        };
+        if field["fields"].is_array() {
+            undocumented(value, &field["fields"], &at, out)
+        }
+        if field["items"]["fields"].is_array() {
+            for item in value.as_array().into_iter().flatten() {
+                undocumented(item, &field["items"]["fields"], &at, out)
+            }
+        }
+    }
+}
+#[test]
+fn the_schema_lists_every_output_field() {
+    let f = Fixture::new();
+    f.put(
+        "test home/config.json",
+        r#"{"plugins":{"notes":{"path":"/notes"}}}"#,
+    );
+    f.put("repo/paseo-plugin.json", r#"{"id":"gust","name":"Gust"}"#);
+    f.put("repo/index.server.ts", "");
+    let repo = f.path("repo").display().to_string();
+    for args in [
+        &["status"][..],
+        &["doctor"],
+        &["computer-use"],
+        &["service"],
+        &["releases"],
+        &["prune"],
+        &["migrate"],
+        &["config"],
+        &["config", "get", "memory"],
+        &["config", "unset", "memory"],
+        &["skills", "list"],
+        &["skills", "update"],
+        &["ssh", "--list"],
+        &["plugins", "list"],
+        &["plugin", "discover", &repo],
+        &["uninstall"],
+    ] {
+        let data = f.data(args);
+        let words = args.iter().copied().take_while(|a| !a.starts_with('-'));
+        let mut query = vec!["schema"];
+        query.extend(words.take(2));
+        let spec = f.data(&query);
+        let mut missing = vec![];
+        undocumented(
+            &data,
+            &spec["commands"][0]["output_fields"],
+            "",
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "{args:?}: {missing:?}");
+    }
+}
+#[test]
+fn plugin_commands_answer_to_both_group_names() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.data(&["plugins", "list"]),
+        f.data(&["plugin", "list"])
+    );
+    for group in ["plugin", "plugins"] {
+        assert_eq!(
+            f.data(&["schema", group])["commands"].as_array().unwrap().len(),
+            6
+        );
+        let help = String::from_utf8(f.run(&["help", group]).stdout).unwrap();
+        for name in ["plugin add", "plugins sync"] {
+            assert!(help.contains(&format!("hexu {name}")), "{help}");
+        }
+    }
+    let e = command_error(f.run(&["service", "bogus"]), 2);
+    assert_eq!(e["message"], "unknown service action \"bogus\"");
+    assert_eq!(e["hint"], "actions: status, install, enable, disable, start, stop, restart, remove, uninstall");
+    let e = command_error(f.run(&["service", "statu"]), 2);
+    assert_eq!(e["hint"], "did you mean: hexu service status");
+}
 #[test]
 fn errors_choose_format_before_validation() {
     let f = Fixture::new();
@@ -167,7 +254,7 @@ fn missing_option_values_keep_later_format_flags_and_get_help() {
     let f = Fixture::new();
     let e = command_error(f.run(&["logs", "-otext", "--lines", "--json"]), 2);
     assert_eq!(e["message"], "--lines needs a value");
-    assert!(e["hint"].as_str().unwrap().contains("hexu --help"));
+    assert_eq!(e["hint"], "see: hexu logs --help");
     let e = command_error(f.run(&["term", "capture"]), 2);
     assert_eq!(e["message"], "missing <target>");
     assert!(
@@ -261,7 +348,7 @@ fn invalid_unicode_arguments_fail_without_a_panic() {
             .unwrap()
             .contains("argument 4 contains invalid Unicode")
     );
-    assert!(e["hint"].as_str().unwrap().contains("hexu --help"));
+    assert_eq!(e["hint"], "see: hexu logs --help");
     assert!(!f.path(".hexu/ui/crashes").exists());
 }
 
