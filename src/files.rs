@@ -3,6 +3,31 @@ use std::fs::{File, OpenOptions};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
+/// Why git could not run at all.
+pub fn git_not_run(e: io::Error) -> Error {
+    match e.kind() {
+        io::ErrorKind::NotFound => error("not_found", "git is not installed").hint("install git and try again"),
+        io::ErrorKind::TimedOut => error("timeout", "git took too long").hint("check the network and try again"),
+        _ => error("io", format!("could not run git: {e}")),
+    }
+}
+/// `what` went wrong, with the first error that git printed. URLs with credentials are left out.
+pub fn git_failure(what: &str, stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let Some(reason) = text
+        .lines()
+        .find_map(|l| l.strip_prefix("fatal: ").or_else(|| l.strip_prefix("error: ")))
+    else {
+        return what.into();
+    };
+    let reason = reason
+        .split(' ')
+        .map(|w| if w.contains("://") && w.contains('@') { "<url>" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let reason: String = reason.chars().filter(|c| !c.is_control()).take(300).collect();
+    format!("{what}: {reason}")
+}
 pub fn read(p: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(p).ok()
 }

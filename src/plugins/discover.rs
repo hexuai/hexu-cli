@@ -55,6 +55,8 @@ fn git(dir: &Path, args: &[&str]) -> Result {
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
             .env("GIT_TERMINAL_PROMPT", "0")
+            // git translates the "fatal:" that the reason is read from.
+            .env("LC_ALL", "C")
             .env("GIT_ALLOW_PROTOCOL", "https:ssh")
             .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
             .args([
@@ -65,10 +67,11 @@ fn git(dir: &Path, args: &[&str]) -> Result {
             ])
             .args(args),
         90,
-    )?;
+    )
+    .map_err(files::git_not_run)?;
     if !output.status.success() {
-        return Err(error("io", "could not check out the plugin repository")
-            .hint("check the repository URL, access and ref"));
+        let message = files::git_failure("could not check out the plugin repository", &output.stderr);
+        return Err(error("io", message).hint("check the repository URL, access and ref"));
     }
     Ok(())
 }

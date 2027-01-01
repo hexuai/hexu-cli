@@ -5,6 +5,32 @@ fn plugin(f: &Fixture, folder: &str, id: &str) {
     f.put(&format!("repo/{folder}/index.server.ts"), "module");
 }
 
+#[cfg(unix)]
+#[test]
+fn git_problems_name_their_cause_without_credentials() {
+    let f = Fixture::new();
+    let sources = [
+        &["plugin", "discover", "owner/repo"][..],
+        &["skills", "install", "--all", "--from", "https://github.com/owner/repo"],
+    ];
+    for args in sources {
+        let out = f.cmd(args).env("PATH", f.path("empty")).output().unwrap();
+        let e = command_error(out, 3);
+        assert_eq!(e["message"], "git is not installed", "{args:?}");
+        assert_eq!(e["hint"], "install git and try again");
+    }
+    f.exe(
+        "prefix/bin/git",
+        "echo \"fatal: unable to access 'https://user:secret@example.com/r/': Could not resolve host\" >&2; exit 128",
+    );
+    for args in sources {
+        let e = command_error(f.run(args), 9);
+        let message = e["message"].as_str().unwrap();
+        assert!(message.contains("unable to access <url> Could not resolve host"), "{message}");
+        assert!(!message.contains("secret"), "{message}");
+    }
+}
+
 #[test]
 fn multi_plugin_json_orders_standard_folders_and_bounds_search() {
     let f = Fixture::new();
