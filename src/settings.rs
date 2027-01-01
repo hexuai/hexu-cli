@@ -183,14 +183,12 @@ fn normalize(k: &str, v: &str) -> Result<String> {
         val.make_ascii_uppercase()
     }
     if !valid(k, &val) {
-        return Err(match k {
-            "ugit" => usage("ugit expects true, false, or auto"),
-            "worktrees-root" => usage("worktrees-root expects a directory path or auto"),
-            _ => usage(format!("bad value \"{v}\"")).hint(format!(
-                "{k} is {}",
+        return Err(
+            usage(format!("bad value \"{v}\" for {k}")).hint(format!(
+                "{k}: {}",
                 definition(k).unwrap().s("description")
             )),
-        });
+        );
     }
     if k == "workspace-tasks" && val != "none" {
         val = val.trim_start_matches('0').into()
@@ -221,7 +219,7 @@ pub fn saved() -> Result<Json> {
             continue;
         }
         if !v.as_str().is_some_and(|v| valid(k, v)) {
-            return Err(bad(&format!("bad {k}. {k} is {}", d.s("description"))));
+            return Err(bad(&format!("bad value for {k}: {}", d.s("description"))));
         }
     }
     Ok(data)
@@ -281,7 +279,13 @@ fn set_remote(c: &Cli, p: &Paths, def: &Json, v: &str) -> Result {
         .arg(&p.home)
         .arg("--json")
         .output()
-        .map_err(|e| fail(&e.to_string()))?;
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                error("not_found", "Paseo is not installed").hint("run: hexu install")
+            } else {
+                fail(&e.to_string())
+            }
+        })?;
     if !out.status.success() {
         let detail = String::from_utf8_lossy(if out.stderr.is_empty() {
             &out.stdout

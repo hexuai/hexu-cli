@@ -729,7 +729,7 @@ impl Plan {
             lines.push("\nPlanned / skipped fixes:".into());
             for a in skipped {
                 lines.push(format!(
-                    "  SKIPPED {} \u{2014} {}",
+                    "  SKIPPED {} ({})",
                     a.s("summary"),
                     a.s("detail")
                 ))
@@ -751,6 +751,9 @@ fn confirm(question: &str) -> Result<bool> {
     Ok(matches!(input.trim().to_lowercase().as_str(), "yes" | "y"))
 }
 pub fn run(c: &Cli, p: &Paths) -> Result {
+    if c.has("yes") && !(c.has("fix") || c.has("apply") || c.has("dry-run")) {
+        return Err(usage("--yes requires --fix").hint("apply fixes with: hexu migrate --fix --yes"));
+    }
     let mut plan = Plan::default();
     plan.environment(p);
     plan.adopt_turbopaseo(p);
@@ -808,7 +811,10 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
                 daemon =
                     confirm("Warning: this interrupts running agents and active turns. Proceed?")?
             } else {
-                safe = confirm(&format!("Apply {} safe fixes?", list.len()))?
+                safe = confirm(&match list.len() {
+                    1 => "Apply 1 safe fix?".to_owned(),
+                    n => format!("Apply {n} safe fixes?"),
+                })?
             }
         }
     }

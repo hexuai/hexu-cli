@@ -502,6 +502,9 @@ pub fn used_paths() -> Result<Vec<PathBuf>> {
 }
 pub fn manage(c: &Cli, p: &Paths) -> Result {
     let dry = c.has("dry-run");
+    if c.get("keep").is_some_and(|n| n.parse() == Ok(0)) {
+        return Err(usage("--keep must be at least 1"));
+    }
     let _lock = if dry || c.command == "releases" {
         None
     } else {
@@ -509,6 +512,7 @@ pub fn manage(c: &Cli, p: &Paths) -> Result {
     };
     if c.command == "remove" {
         let installed = p.opt.exists();
+        let mut changed = installed;
         for name in ["hexud", "paseo"] {
             if let Some(t) = p.target(name) {
                 if t.as_os_str().is_empty() {
@@ -517,17 +521,18 @@ pub fn manage(c: &Cli, p: &Paths) -> Result {
                         p.link(name).display()
                     ))
                 } else {
-                    fs::remove_file(p.link(name))?
+                    fs::remove_file(p.link(name))?;
+                    changed = true
                 }
             }
         }
-        p.remove_ui()?;
+        changed |= p.remove_ui()?;
         if installed {
             fs::remove_dir_all(&p.opt)?
         }
         return c.emit(
-            json!({"path":p.opt,"changed":installed}),
-            if installed {
+            json!({"path":p.opt,"changed":changed}),
+            if changed {
                 format!("removed {}; ~/.paseo, ~/.hexu and hexu stay", p.opt.display())
             } else {
                 format!("nothing to remove in {}", p.opt.display())

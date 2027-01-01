@@ -205,7 +205,7 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         return c.emit(
             json!({"local":repo.local,"plugins":plugins}),
             if lines.is_empty() {
-                "No plugins found.".into()
+                "no plugins found".into()
             } else {
                 lines.join("\n")
             },
@@ -228,7 +228,7 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         return c.emit(
             json!({"plugins":items}),
             if lines.is_empty() {
-                "No configured plugins.".into()
+                "no configured plugins".into()
             } else {
                 lines.join("\n")
             },
@@ -250,7 +250,11 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
     let prior = if update || remove {
         let prior = saved(c.arg("id"));
         if prior["id"] != c.arg("id") {
-            return Err(error("not_found", "no external installation with this ID"));
+            return Err(error(
+                "not_found",
+                format!("no external plugin has the ID {}", c.arg("id")),
+            )
+            .hint("see: hexu plugin list"));
         }
         prior
     } else {
@@ -263,7 +267,13 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         let checkout = if update {
             Repo::open(prior.s("source"), Some(prior.s("relativePath")))?
         } else {
-            Repo::open(c.arg("source"), c.get("path"))?
+            let source = c.arg("source");
+            if c.has("link") && !expand(source.split(['?', '#']).next().unwrap()).is_dir()
+                && !expand(source).is_dir()
+            {
+                return Err(usage("--link requires a local directory"));
+            }
+            Repo::open(source, c.get("path"))?
         };
         let item = select(&checkout, &cfg, requested)?;
         if c.get("expect")
@@ -281,9 +291,6 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
     let linked = c.has("link") || prior.yes("linked");
     let target = root.join(id);
     let record = records.join(id);
-    if linked && repo.as_ref().is_some_and(|r| !r.local) {
-        return Err(usage("--link requires a local repository"));
-    }
     let _lock = Lock::acquire(&p.home.join(".hexu-config.lock"), &config)?;
     store(&root)?;
     let (snapshot, mut cfg) = read_config(&config)?;
@@ -358,18 +365,18 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
     })?;
     files::sync_dir(&root);
     let verb = if remove {
-        "Removed"
+        "removed"
     } else if stage {
-        "Prepared"
+        "prepared"
     } else if update {
-        "Updated"
+        "updated"
     } else if linked {
-        "Linked"
+        "linked"
     } else {
-        "Installed"
+        "installed"
     };
     if !stage {
-        c.note("A running daemon picks up configuration changes at its next start.");
+        c.note("a running daemon picks up the change at its next start: hexu restart");
     }
     c.emit(
         json!({"id":id,"path":path,"linked":linked,"enablePlugins":enable_plugins}),

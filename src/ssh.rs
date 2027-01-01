@@ -286,6 +286,9 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         .unwrap_or_else(|| home().join(".ssh/config"));
     let hosts = parse(&path);
     if c.has("list") {
+        if c.has("host") {
+            return Err(usage("cannot combine <host> with --list"));
+        }
         return c.emit(
             json!({"config_path":path,"exists":path.exists(),"hosts":hosts}),
             list(&hosts, &path),

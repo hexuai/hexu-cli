@@ -237,7 +237,7 @@ fn matches_tree(snapshot: &Snapshot, tree: &Tree) -> bool {
 }
 
 fn not_found(name: &str) -> Error {
-    error("not_found", format!("skill {name} was not found")).hint("run hexu skills list")
+    error("not_found", format!("skill {name} was not found")).hint("see: hexu skills list")
 }
 
 pub(super) fn command(c: &Cli, paths: &Paths) -> Result {
@@ -248,10 +248,10 @@ pub(super) fn command(c: &Cli, paths: &Paths) -> Result {
         return Err(usage(format!("invalid skill name {name:?}")));
     }
     if name.is_some() && c.has("all") {
-        return Err(usage("choose a skill name or --all"));
+        return Err(usage("choose either a skill name or --all"));
     }
     if c.command == "skills install" && name.is_none() && !c.has("all") {
-        return Err(usage("specify a skill name or --all").hint("run hexu skills list"));
+        return Err(usage("specify a skill name or --all").hint("see: hexu skills list"));
     }
 
     let roots = Roots::new()?;
@@ -342,7 +342,7 @@ fn list(
     c.emit(
         json!({"skills": rows}),
         if text.is_empty() {
-            "No Hexu skills found."
+            "no hexu skills found"
         } else {
             &text
         },
@@ -519,7 +519,7 @@ fn emit_paths<const N: usize>(c: &Cli, results: [(&str, Vec<PathBuf>); N]) -> Re
     c.emit(
         Json::Object(data),
         if text.is_empty() {
-            "No matching installs."
+            "no matching skills installed"
         } else {
             &text
         },
