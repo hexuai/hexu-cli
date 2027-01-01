@@ -4,38 +4,30 @@ description: Hand off the current task to another agent with full context. Use w
 user-invocable: true
 ---
 
-# Hexu Handoff
+Transfer the task to a fresh agent with **zero context**: the briefing must be self-contained. Input: user request, conversation, and skill arguments.
 
-Transfer the current task (context, decisions, failed attempts, and constraints) to a fresh agent. The receiving agent starts with **zero context**, so the handoff prompt must be a self-contained briefing.
+Read the **hexu** skill (else **paseo**). Before creating the agent, call `list_profiles` and read every profile's `notes`.
 
-Use the user's request and current conversation as input, including any arguments supplied with the skill invocation.
+## Arguments
 
-## Prerequisites
+1. **Profile**: the one the user named, else the best `notes` match. None fits: `list_providers`, `list_models`, `inspect_provider`. Materialize it into `create_agent` per **hexu**.
+2. **Isolation**: "in a worktree" / "worktree" -> `create_workspace` with `isolation: "worktree"` and a short branch name from the task.
+3. **Task**: everything else.
 
-Read the **hexu** skill (or **paseo** if **hexu** is not installed). Call `list_profiles` before choosing the receiving agent. Do not create it until you have read the configured profiles and their `notes`.
-
-## Parsing arguments
-
-1. **Agent profile**: explicit profile name first; otherwise choose the profile whose `notes` best match the work. Materialize it into `create_agent` as described by the **hexu** skill. If no profile fits, use provider discovery (`list_providers`, `list_models`, `inspect_provider`) as fallback.
-2. **Isolation**: "in a worktree" / "worktree" -> create a workspace with `isolation: "worktree"`, using a short branch name derived from the task.
-3. **Task description**: anything else the user said.
-
-## The handoff prompt
-
-The receiving agent has zero context. Include:
+## Briefing
 
 ```
 ## Task
-[Imperative description.]
+[Imperative description]
 
 ## Context
-[Why this task exists, required context.]
+[Why, and required background]
 
 ## Relevant files
-- `path/to/file.ts` - [what it is and why it matters]
+- `path/to/file.ts` - [what it is, why it matters]
 
 ## Current state
-[What is done, what works, what does not.]
+[Done, working, not working]
 
 ## What was tried
 - [Approach] - [why it failed or was abandoned]
@@ -50,16 +42,12 @@ The receiving agent has zero context. Include:
 - [Must-not / must-preserve]
 ```
 
-**Preserve task semantics.** Investigate-only -> "DO NOT edit files." Fix -> "implement the fix." Refactor -> "refactor, not rewrite." Carry the user's exact intent.
+Carry the user's exact intent. Investigate-only -> "DO NOT edit files." Fix -> "implement the fix." Refactor -> "refactor, not rewrite."
 
 ## Launch
 
-Prepare the handoff in a dedicated workspace:
+1. Use the current workspace, or call `create_workspace` with the requested isolation.
+2. Call `create_agent` with title `[Handoff] <task>`, the briefing as `initialPrompt`, and `workspaceId` if placement must be explicit. Verify parentage per **Agent delegation** in **hexu**.
+3. Give the user the agent and workspace, and say it stays in your subagent track until they detach it.
 
-1. Select the current workspace or call `create_workspace` with the requested isolation.
-2. Call `create_agent` with a `[Handoff] <task>` title, the briefing as initial prompt, and the selected `workspaceId` when explicit placement is needed. Follow **Agent delegation** in the **hexu** skill to verify parentage before returning the agent.
-3. Return the agent and workspace to the user, explaining that it remains in your subagent track until they detach it manually.
-
-Do not encode independence as a create mode and do not invoke CLI or wire-level detach operations. Detach is a user gesture in the subagents track.
-
-Do not wait or poll for the agent to finish.
+Never create it `detached` or detach it via CLI or wire: detaching is a user gesture in the subagents track. Do not wait or poll.

@@ -3,23 +3,21 @@ name: hexu
 description: Hexu reference for managing the native daemon, hosts, projects, workspaces, workspace scripts, agents, terminals, plugins, local skills, schedules, and heartbeats with Paseo compatibility.
 ---
 
-Hexu runs a native daemon (`hexud`), desktop client (`hexu-ui`), and launcher CLI (`hexu`) that stay wire-compatible and home-compatible with Paseo. Control hosts through MCP tools, the `hexu` CLI, or the `paseo` CLI.
+Hexu is a native daemon (`hexud`), desktop client (`hexu-ui`), and launcher CLI (`hexu`), wire- and home-compatible with Paseo. Control hosts through MCP tools, `hexu`, or `paseo`.
 
 ## Connected hosts
 
-Call `list_hosts` to discover the calling daemon (`self`) and its registered destinations (`hosts`). Use a destination's `serverId` for tool calls; labels are display names.
+`list_hosts` returns the calling daemon (`self`) and registered destinations (`hosts`). Pass a destination's `serverId` to tools; labels are display names.
 
-`create_workspace`, `list_workspaces`, `inspect_workspace`, `update_workspace`, `create_agent`, `send_agent_prompt`, `subscribe_agent`, `unsubscribe_agent`, `get_agent_status`, `get_agent_activity`, and `list_agents` accept `serverId`. Omit it for the calling daemon. Other MCP tools operate on the calling daemon.
+These accept `serverId` (omit it for the calling daemon): `create_workspace`, `list_workspaces`, `inspect_workspace`, `update_workspace`, `create_agent`, `send_agent_prompt`, `subscribe_agent`, `unsubscribe_agent`, `get_agent_status`, `get_agent_activity`, `list_agents`. Other MCP tools act on the calling daemon.
 
-Keep an agent's `{ serverId, agentId }` together. For example, call `send_agent_prompt` with:
+Keep `{ serverId, agentId }` together, e.g. `send_agent_prompt`:
 
 ```json
 { "serverId": "srv_build", "agentId": "agent_123", "prompt": "Continue" }
 ```
 
-Remote paths and workspace IDs belong to the destination. `list_agents` searches the whole target host unless you pass `cwd` or `workspaceId`.
-
-Connect to remote daemons over SSH with `hexu ssh`, or manage host registrations with `paseo host`:
+Remote paths and workspace IDs belong to the destination.
 
 ```bash
 hexu ssh --list
@@ -30,8 +28,6 @@ paseo --host localhost:6768 host ls --json
 
 ## Projects
 
-Manage the daemon's project registry through the CLI:
-
 ```bash
 paseo project create [path]
 paseo project ls
@@ -40,37 +36,42 @@ paseo project rename <project-id> --reset
 paseo project delete <project-id> [--force]
 ```
 
-For a local daemon, `project create` defaults to the current directory and resolves relative paths on the CLI machine. With `--host` or `PASEO_HOST`, always provide a path; the target daemon interprets it on its own machine. Deleting a project archives its active workspaces, disposes daemon-managed worktrees, and removes the project from the registry without deleting the project directory. If any workspace warns (such as uncommitted changes, a running agent, or a plugin guard), `project delete` exits `1` with `PROJECT_REMOVE_BLOCKED` without changing anything. Report the warnings to the user and pass `--force` only when the user agreed or the work is known to be disposable.
+Locally, `project create` defaults to the current directory and resolves relative paths on the CLI machine. With `--host` or `PASEO_HOST`, always give a path; the target daemon interprets it on its machine.
+
+`project delete` archives active workspaces, disposes daemon-managed worktrees, and unregisters the project; the project directory stays. If any workspace warns (e.g. uncommitted changes, running agent, plugin guard), it changes nothing and exits `1` with `PROJECT_REMOVE_BLOCKED`. Report the warnings; pass `--force` only if the user agreed or the work is known to be disposable.
 
 ## Workspaces
 
-**`create_workspace`**: create a workspace independently of any agent. Required: `isolation` (`local`, `worktree`, or `managed`). `managed` creates a standalone directory without a project (`path` and `projectId` must be omitted). Worktree isolation supports `mode: "branch-off" | "checkout-branch" | "checkout-pr"`: use `branchName`/`baseBranch` for a new branch, `branch` for an existing branch, or `prNumber` plus optional `forge` for a change request. Use `path` for a local directory or source checkout and `projectId` for the owning project; when no path is supplied, a worktree may resolve its source from `projectId`. `worktreeSlug` controls the managed path, and `metadata` attaches initial structured JSON metadata. Returns the workspace descriptor centered on `workspaceId` (including `metadata`).
+**`create_workspace`**: needs no agent. Required: `isolation`:
 
-`background` hides the workspace from the UI. It inherits your visibility when omitted. Omit it unless the user asks for a specific value.
+- `local`: `path` is a local directory.
+- `worktree`: `mode: "branch-off"` (`branchName`, `baseBranch`), `"checkout-branch"` (`branch`), or `"checkout-pr"` (`prNumber`, optional `forge`). `path` is the source checkout; without it, the source may resolve from `projectId`. `worktreeSlug` sets the managed path.
+- `managed`: standalone directory without a project; omit `path` and `projectId`.
 
-Choose `baseBranch` explicitly: `origin/main` selects the remote-tracking branch; `refs/heads/main` selects local main. Bare `main` prefers local main when it exists, otherwise `origin/main`. The daemon retains the resolved ref for workspace comparisons, even after rebasing the branch or changing its PR target.
+`projectId` is the owning project; `metadata` is initial JSON metadata. Returns the workspace descriptor (`workspaceId`, `metadata`, ...). `background` hides the workspace from the UI and defaults to your visibility; omit it unless the user asks.
 
-**`list_workspaces`**: list active workspaces as compact rows without inline `metadata` (up to `limit`, default `20`, max `100`, with `totalCount` and `hasMore`). Filter by `query`, `projectId`, or `cwd` (expands `~`); set `includeBackground: true` to include background workspaces.
+Choose `baseBranch` explicitly: `origin/main` is the remote-tracking branch, `refs/heads/main` local main; bare `main` prefers local, else `origin/main`. Workspace comparisons keep the resolved ref, even after a rebase or PR target change.
 
-**`inspect_workspace`**: `{ workspaceId?, serverId? }`. Inspect one active workspace in full detail, including `metadata`, branches, labels, status, and timestamps. Omit `workspaceId` on the calling daemon to inspect your current workspace.
+**`list_workspaces`**: compact rows of active workspaces without `metadata` (`limit` default `20`, max `100`; returns `totalCount`, `hasMore`). Filters: `query`, `projectId`, `cwd` (expands `~`), `includeBackground: true`.
 
-**`update_workspace`**: `{ workspaceId?, title?, metadata? }`. Update a workspace's user-visible title (`null` clears it back to the derived name) and/or patch its structured metadata. Omit `workspaceId` to update your current workspace on the calling daemon (pass `workspaceId` when targeting a remote `serverId`). `metadata` is a top-level JSON patch: keys replace their values, and `null` removes a key. Common keys include `issues` (array of issue URLs or refs) and `body`/`summary`/`notes`, alongside any custom JSON keys.
+**`inspect_workspace`**: `{ workspaceId?, serverId? }`. Full detail of one active workspace: `metadata`, branches, labels, status, timestamps.
 
-**`archive_workspace`**: `{ workspaceId, force? }`. Archives the workspace, its agents, and its terminals. Local directories remain; the daemon removes an owned worktree only after its final active workspace reference is archived. If archiving would delete or interrupt something (such as uncommitted changes or another running agent), the call fails and lists the warnings without changing anything. Report them to the user and pass `force: true` only when the user agreed or the work is known to be disposable.
+**`update_workspace`**: `{ workspaceId?, title?, metadata? }`. `title: null` restores the derived name. `metadata` is a top-level JSON patch: keys replace values, `null` removes a key. Common keys: `issues` (array of URLs or refs), `body`, `summary`, `notes`; custom keys allowed.
 
-**`rename_workspace`**: `{ workspaceId?, title }`. Rename workspace (kept for backward compatibility; prefer `update_workspace` when also updating metadata).
+For `inspect_workspace` and `update_workspace`, omitted `workspaceId` means your current workspace on the calling daemon; pass it with a remote `serverId`.
+
+**`archive_workspace`**: `{ workspaceId, force? }`. Archives the workspace, its agents, and its terminals. Local directories stay; an owned worktree is removed only when its last active workspace reference is archived. If archiving would delete or interrupt something (e.g. uncommitted changes, another running agent), it fails with warnings and changes nothing. Report them; pass `force: true` only if the user agreed or the work is known to be disposable.
+
+**`rename_workspace`**: `{ workspaceId?, title }`. Legacy; prefer `update_workspace` when also changing metadata.
 
 ## Workspace scripts
 
-Configured `paseo.json` scripts use the same supervised lifecycle from tools and the CLI.
+Scripts in `paseo.json` share one supervised lifecycle across tools and CLI.
 
-**`list_workspace_scripts`**: `{ workspaceId }`. Lists configured scripts with lifecycle, service port, proxy URLs, health, exit code, and terminal ID.
+- **`list_workspace_scripts`**: `{ workspaceId }`. Lifecycle, service port, proxy URLs, health, exit code, terminal ID.
+- **`start_workspace_script`**, **`stop_workspace_script`**: `{ workspaceId, scriptName }`. Return status metadata.
 
-**`start_workspace_script`**: `{ workspaceId, scriptName }`. Starts one configured script through the managed workspace-script launcher and returns its status metadata.
-
-**`stop_workspace_script`**: `{ workspaceId, scriptName }`. Stops a running script through its supervised terminal and returns the stopped status metadata.
-
-The matching CLI surface accepts either an explicit workspace ID or resolves the current directory:
+The CLI takes a workspace ID or resolves the current directory:
 
 ```bash
 paseo script ls [--cwd <path> | --workspace <workspace-id>]
@@ -80,79 +81,69 @@ paseo script stop <name> [--cwd <path> | --workspace <workspace-id>]
 
 ## Agents
 
-**`create_agent`**: required: `title`, `provider` (`<provider>/<model>`), `initialPrompt`. Optional: `workspaceId`, `detached`, `subscribe`, `settings`, `labels`. Returns `{ agentId, workspaceId, detached, subscribed, guidance, ... }`.
+**`create_agent`**: required `title`, `provider` (`<provider>/<model>`), `initialPrompt`; optional `workspaceId`, `detached`, `subscribe`, `settings`, `labels`. Returns `{ agentId, workspaceId, detached, subscribed, guidance, ... }`.
 
-Choose a model available in the target workspace. `list_profiles` reads the calling daemon's profiles. `list_models` uses the calling agent's working directory, even when you plan to pass a different `workspaceId` to `create_agent`. For workspace-specific models, call `list_models` from an agent in the target workspace.
+- **Model:** must be available in the target workspace. `list_profiles` reads the calling daemon. `list_models` uses the calling agent's working directory, even if you pass another `workspaceId` to `create_agent`; for workspace-specific models, call it from an agent there.
+- **Remote models:** `paseo --host <endpoint> provider models <provider>` lists the destination's global catalog, which can omit workspace models or include ones unavailable there. It needs direct CLI access to the endpoint; a registered `serverId` is not enough.
+- **`settings`:** `modeId`, `thinkingOptionId`, provider-specific `features`; preferably from an Agent profile. Codex fast mode: `settings: { features: { "fast_mode": true } }`.
+- **Parentage:** agent-scoped creation makes your subagent (`detached: false`). `detached: true` makes an independent agent: no parent link, UI nesting, or archive cascade. Placement never changes parentage: a cross-workspace child stays your subagent though it also shows as a normal tab there.
+- **Placement:** on your host, omitted `workspaceId` means your current workspace. On another host, list or create a workspace with its `serverId`, then pass that `workspaceId` and `serverId`.
+- **Detaching** an existing subagent is an explicit user action in the subagents track, not an agent tool; it also clears parent-bound subscriptions.
+- **`subscribe`:** defaults to `true` if attached, `false` if `detached: true`. Subscriptions survive turns and restarts.
 
-For remote launches, `paseo --host <endpoint> provider models <provider>` lists the destination daemon's global catalog. This requires direct CLI access to the endpoint. A registered `serverId` alone is insufficient. The global list can omit workspace models or include models unavailable there.
+**`subscribe_agent`**: `{ agentId, serverId? }`. Durable updates when an agent settles (idle with no active work or PR watches), errors, needs input, or closes while active.
 
-Initial runtime settings live under `settings`: `modeId`, `thinkingOptionId`, and provider-specific `features`. Agent profiles are the preferred source for these values. For Codex fast mode, pass `settings: { features: { "fast_mode": true } }` when creating the agent.
+**`unsubscribe_agent`**: `{ agentId, serverId? }`. Idempotent.
 
-Agent-scoped creation creates your subagent by default (`detached: false`). Pass `detached: true` to create an independent agent with no parent link, UI nesting, or archive cascade. On your own host, omit `workspaceId` to use your current workspace. On another host, first list or create a workspace with that `serverId`, then pass its `workspaceId` and the same `serverId` to `create_agent`. Placement never changes parentage.
+**`list_agent_subscriptions`**: `{}`. Your active durable subscriptions.
 
-Detach on an existing subagent is an explicit user action in the subagents track, not an agent tool; detaching also clears parent-bound subscriptions. A cross-workspace child remains your subagent even though it also appears as a normal tab in its workspace.
+**`update_agent`**: `{ agentId, name?, labels?, settings? }`. `settings` changes runtime: `modeId`, `model`, `thinkingOptionId`, provider-specific `features`.
 
-Agent-scoped `create_agent` defaults `subscribe` to `true` when attached (`detached: false`) and `false` when `detached: true`. Pass `subscribe` explicitly to override either default. Subscriptions are durable across turns and restarts.
+**`list_agents`**: compact rows across the whole host unless `cwd` or `workspaceId` is set (`limit` default `20`, max `100`; returns `totalCount`, `hasMore`). Filters: `query`, `workspaceId`, `cwd` (expands `~`), `statuses`, `labels`, `includeArchived`, `includeBackground`.
 
-**`subscribe_agent`**: `{ agentId, serverId? }`. Create a durable subscription to receive updates when an agent settles (idle with no active work or PR watches), errors, needs input, or closes while active.
-
-**`unsubscribe_agent`**: `{ agentId, serverId? }`. Remove a durable subscription (idempotent).
-
-**`list_agent_subscriptions`**: `{}`. List your active durable agent subscriptions.
-
-**`update_agent`**: `{ agentId, name?, labels?, settings? }`. Use `settings` for runtime changes on an existing agent: `modeId`, `model`, `thinkingOptionId`, and provider-specific `features`.
-
-**`list_agents`**: list compact agent rows across the host (up to `limit`, default `20`, max `100`, with `totalCount` and `hasMore`). Filter by `query`, `workspaceId`, `cwd` (expands `~`), `statuses`, `labels`, `includeArchived`, or `includeBackground`. Omitting `cwd` searches the whole host.
-
-**`archive_agent`**: `{ agentId }`. Interrupts if running and removes from active list.
+**`archive_agent`**: `{ agentId }`. Interrupts if running and removes from the active list.
 
 ### Agent delegation
 
-- Create a managed child from its intended parent using agent-scoped `create_agent`. Use `workspaceId` to place the child in another workspace. If a provider-native child cannot confirm its caller scope, have the intended parent make the call.
-- Before delegating with the CLI, verify that `PASEO_AGENT_ID` identifies the intended parent on the target daemon. If the ID is missing or differs, have the intended parent make an agent-scoped call. User-initiated top-level launches can run without a caller.
-- Read the created child on its host. Compare `get_agent_status` -> `snapshot.labels["paseo.parent-agent-id"]` or `paseo agent inspect <child-id> --json` -> `ParentAgentId` with the intended parent ID. If the relationship cannot be verified, report the child ID and observed state and pause creation retries until the existing child is accounted for.
+- Create a managed child from its intended parent via agent-scoped `create_agent`; `workspaceId` can place it elsewhere. If a provider-native child cannot confirm its caller scope, have the intended parent call.
+- Before delegating by CLI, verify `PASEO_AGENT_ID` is the intended parent on the target daemon. If missing or different, have the intended parent make an agent-scoped call. User-initiated top-level launches need no caller.
+- Read the child on its host: `get_agent_status` -> `snapshot.labels["paseo.parent-agent-id"]`, or `paseo agent inspect <child-id> --json` -> `ParentAgentId`, must equal the intended parent ID. If you cannot verify it, report the child ID and observed state, and do not retry creation until that child is accounted for.
 
 ## Sending prompts to agents
 
-**`send_agent_prompt`**: `{ agentId, prompt, activeTurnBehavior? }`. Sends a follow-up to an existing agent and returns at once.
+**`send_agent_prompt`**: `{ agentId, prompt, activeTurnBehavior? }`. Returns at once. Omit `activeTurnBehavior` unless a mid-turn agent needs non-default handling:
 
-Leave `activeTurnBehavior` out unless you want non-default handling when the agent is mid-turn:
+- `steer` (default): read at the agent's next step while it keeps working. If the provider cannot steer or refuses mid-turn, the message waits for turn end.
+- `queue`: wait for turn end.
+- `interrupt`: stop the turn and start a new one with the message.
 
-- `steer` (default): the agent reads the message at its next step and keeps working. If its provider cannot steer (or refuses steering mid-turn), the message waits until the turn ends instead of interrupting it.
-- `queue`: wait until the running turn ends.
-- `interrupt`: stop the running turn and start a new turn with the message.
+Read `guidance` in the response. If your message waits for turn end but cannot wait, send a short `interrupt` follow-up instead of resending (agent follow-ups carry earlier agent-queued messages ahead of them).
 
-Read `guidance` in the response. If your message is waiting for turn end and cannot wait, send a short `interrupt` follow-up instead of resending (agent follow-ups carry earlier agent-queued messages ahead of them).
-
-A steer the agent has not read is lost if its turn stops or is interrupted, along with the messages it carried. For a message that must arrive, use `queue` or `interrupt`.
+An unread steer is lost, with the messages it carried, if its turn stops or is interrupted. If a message must arrive, use `queue` or `interrupt`.
 
 ## Agent profiles and provider discovery
 
-**`list_profiles`**: named launch bundles configured by the human. Before choosing how to launch a delegated agent, call this tool and read every profile's `notes`. When usage reporting is enabled, matching profiles reference the top-level `usage` map through `usageReportIds`; consider quota, balances, reset times, and staleness when choosing. Pick a named profile the user requested, or the profile whose notes best match the work.
+**`list_profiles`**: launch bundles configured by the human. Before choosing how to launch a delegated agent, call it and read every profile's `notes`. With usage reporting on, profiles reference the top-level `usage` map via `usageReportIds`; weigh quota, balances, reset times, and staleness. Use the profile the user named, else the best `notes` match.
 
-There is no `profile` parameter on `create_agent`. Materialize the selected profile into the call:
+`create_agent` has no `profile` parameter. Materialize the profile, omitting absent values:
 
-- combine `provider` and `model` as the `provider/model` value for `create_agent.provider`
-- copy `modeId` to `settings.modeId`
-- copy `thinkingOptionId` to `settings.thinkingOptionId`
-- copy `systemPrompt` to `settings.systemPrompt`
-- copy `options` to `settings.features`
+- `provider` + `model` -> `provider` as `provider/model`
+- `modeId` -> `settings.modeId`
+- `thinkingOptionId` -> `settings.thinkingOptionId`
+- `systemPrompt` -> `settings.systemPrompt`
+- `options` -> `settings.features`
 
-Omit absent values. Do not remember a selected profile or infer drift later; a profile is only launch configuration.
+A profile is only launch configuration: do not remember it or infer drift later.
 
-If no profile fits, or no profiles are configured, use the provider discovery tools below rather than guessing. Tell the user when you fall back because no configured profile fits.
+If no profile fits or none exist, use these instead of guessing, and tell the user when no configured profile fit:
 
-**`list_providers`**: compact provider availability and modes.
-
-**`list_models`**: full model list for one provider. Use only when you need model IDs or thinking options; the list can be large.
-
-**`inspect_provider`**: compact provider capability and feature inspection. Required: `provider`; pass `cwd` when you are not in an agent-scoped session. Optional: `settings` with draft `model`, `modeId`, `thinkingOptionId`, and `features`.
-
-Only set feature IDs returned by `inspect_provider`. For Codex fast mode, look for `fast_mode` and pass `settings: { features: { "fast_mode": true } }` to `create_agent` or `update_agent`.
+- **`list_providers`**: compact availability and modes.
+- **`list_models`**: one provider's full list. Can be large; use only for model IDs or thinking options.
+- **`inspect_provider`**: compact capabilities and features. Required `provider`; `cwd` outside agent-scoped sessions; optional `settings` with draft `model`, `modeId`, `thinkingOptionId`, `features`. Set only feature IDs it returns (Codex fast mode: `fast_mode`) in `create_agent` or `update_agent`.
 
 ## Terminals and live events
 
-Use `hexu term` for scriptable daemon-managed terminals and `hexu events` for read-only event streams:
+`hexu term` scripts daemon-managed terminals; `hexu events` streams events read-only:
 
 ```bash
 hexu term list --json
@@ -164,11 +155,11 @@ hexu term kill build
 hexu events --json
 ```
 
-Inside agent sessions, `create_terminal`, `list_terminals`, `capture_terminal`, `send_terminal_keys`, and `kill_terminal` operate on daemon-managed terminals directly.
+In agent sessions: `create_terminal`, `list_terminals`, `capture_terminal`, `send_terminal_keys`, `kill_terminal`.
 
 ## Local skills and plugins
 
-Manage bundled, local, and Git skills offline with `hexu skills`:
+Bundled, local, and Git skills, offline:
 
 ```bash
 hexu skills list --json
@@ -179,9 +170,9 @@ hexu skills update
 hexu skills remove <name>
 ```
 
-Hexu records installed file hashes in `.hexu-managed-files.json` and retains backwards compatibility with existing `.paseo-managed-files.json` installs, including legacy `paseo` and `paseo-*` skills.
+Installed file hashes live in `.hexu-managed-files.json`; `.paseo-managed-files.json` installs, including legacy `paseo` and `paseo-*` skills, still work.
 
-Manage daemon plugins with `hexu plugin` and `hexu plugins sync` (see the **hexu-plugin** skill for building plugins and checking `pluginsEnabled`):
+Daemon plugins (to build them or check `pluginsEnabled`, see **hexu-plugin**):
 
 ```bash
 hexu plugin list --json
@@ -192,21 +183,19 @@ hexu plugins sync
 
 ## Schedules and heartbeats
 
-**`create_schedule`**: starts a new agent on a cron cadence. Required: `prompt`, `cron`, `provider`. Optional: `timezone`, `name`, `cwd`, `archiveOnFinish`, `maxRuns`, `expiresIn`. Use when recurring work should live in fresh agents. Runs archive their workspace when they end; pass `archiveOnFinish: false` when someone reads or answers the run afterward.
+**`create_schedule`**: new agent per cron run, for recurring work in fresh agents. Required `prompt`, `cron`, `provider`; optional `timezone`, `name`, `cwd`, `archiveOnFinish`, `maxRuns`, `expiresIn`. Runs archive their workspace at the end; pass `archiveOnFinish: false` if someone reads or answers the run afterward.
 
-**`create_heartbeat`**: sends you a prompt on a cron cadence. Required: `prompt`, `cron`. Optional: `timezone`, `name`, `maxRuns`, `expiresIn`. Use for reminders, PR/build babysitting, and status checks that should return to this conversation.
+**`create_heartbeat`**: cron prompt to you, for reminders, PR/build babysitting, and status checks that belong in this conversation. Required `prompt`, `cron`; optional `timezone`, `name`, `maxRuns`, `expiresIn`.
 
-**`delete_heartbeat`** stops a heartbeat. Delete and recreate when its task or cadence changes.
+**`delete_heartbeat`**: stops one. To change task or cadence, delete and recreate.
 
 ## Waiting
 
-Attached subagents created with `create_agent` start with a durable subscription (`subscribe: true`) that notifies you when they settle (idle with no active work or PR watches), error, need input, or close while active, including across hosts.
-`send_agent_prompt` never changes subscriptions and returns `subscribed: true | false`; call `subscribe_agent` if you want updates from an unsubscribed agent, and `unsubscribe_agent` to stop receiving them.
-Finish your turn and wait for notifications instead of polling.
+Attached subagents start with a durable subscription, including across hosts. `send_agent_prompt` never changes subscriptions and returns `subscribed: true | false`; use `subscribe_agent` or `unsubscribe_agent` to change that. Finish your turn and wait for notifications; never poll.
 
 ## CLI semantics and Paseo compatibility
 
-Hexu shares `~/.paseo` through `~/.hexu/paseo` and keeps Paseo CLI semantics alongside `hexu`:
+Hexu shares `~/.paseo` through `~/.hexu/paseo` and keeps Paseo CLI semantics:
 
 ```bash
 hexu status --json
@@ -223,6 +212,6 @@ paseo schedule create --cron "*/15 * * * *" "ping main build"
 paseo heartbeat create --cron "*/15 * * * *" "check the build"
 ```
 
-Discover commands with `hexu --help`, `hexu schema`, `paseo --help`, and `paseo <cmd> --help`.
+Discover commands with `hexu --help`, `hexu schema`, `paseo --help`, `paseo <cmd> --help`.
 
-For setup, daemon status, updates, logs, migration, or troubleshooting, use the **hexu-help** skill.
+Setup, daemon status, updates, logs, migration, troubleshooting: **hexu-help**.
