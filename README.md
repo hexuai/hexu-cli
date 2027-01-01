@@ -14,7 +14,7 @@ Website: [https://hexu.ai](https://hexu.ai)
 curl -fsSL https://hexu.ai/install.sh | sh
 ```
 
-If no `hexu-server` release is published for your system, the script installs the rest and says so. Run `hexu install` once one is published.
+Follow the printed commands to set up your shell and start Hexu. If a server build is unavailable for your system, the installer prints a command you can run once a build is published. If you set `HEXU_PREFIX` for a custom install, use the same value in shells where you run `hexu`.
 
 ### Windows
 

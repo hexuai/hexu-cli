@@ -6,7 +6,12 @@ UI_REPO="${HEXU_UI_REPO:-${HEXU_REPO:-hexuai/hexu-ui}}"
 # Has the macOS app. Its release hexu-packages-v1.2.3 is made from hexu-ui-v1.2.3.
 PACKAGES_REPO="${HEXU_PACKAGES_REPO:-${HEXU_REPO:-hexuai/hexu}}"
 SERVER_REPO="${HEXU_SERVER_REPO:-${HEXU_REPO:-hexuai/hexu-server}}"
-PREFIX="${HEXU_PREFIX:-$HOME/.local}"
+default_prefix="$HOME/.local"
+PREFIX="${HEXU_PREFIX:-$default_prefix}"
+case "$PREFIX" in
+  /*) ;;
+  *) PREFIX="$(pwd -P)/$PREFIX" ;;
+esac
 BIN_DIR="$PREFIX/bin"
 
 os="$(uname -s)"
@@ -515,10 +520,21 @@ install_newer_linux_ui() {
   printf 'Installed hexu-ui %s\n' "$ui_tag"
 }
 
+# Quote paths in commands printed for the user to run in another shell.
+shell_quote() {
+  quoted_path="$(printf '%s.\n' "$1" | sed "s/'/'\\\\''/g")"
+  printf "'%s'" "${quoted_path%.}"
+}
+
+retry_command() {
+  printf '  HEXU_PREFIX=%s %s install\n' "$(shell_quote "$PREFIX")" "$(shell_quote "$BIN_DIR/hexu")"
+}
+
 # On macOS a server build can arrive later than Linux/Windows. Prefer hexu-server-<host>,
 # with graceful fallback to legacy hexud-<host> if an older release only published hexud-.
 daemon_failed() {
-  printf '\nThe hexu command is installed in %s, but the daemon is not. Run "%s/hexu install" to try again.\n' "$BIN_DIR" "$BIN_DIR" >&2
+  printf '\nThe hexu command is installed in %s. To retry the server installation:\n' "$BIN_DIR" >&2
+  retry_command >&2
   exit "$1"
 }
 
@@ -565,7 +581,7 @@ if [ -z "$daemon_tag" ]; then
       "see: $github_base/$SERVER_REPO/releases" | \
       "hexu: $github_base/$SERVER_REPO/releases/download/"*"/$legacy_server_asset.sha256 does not exist")
         daemon_missing=1
-        printf 'Warning: hexu-server is not published for %s yet. Run `hexu install` once it is available.\n' "$host" >&2
+        printf 'Warning: hexu-server is not published for %s yet.\n' "$host" >&2
         ;;
       *)
         cat "$tmp_dir/daemon-install.err" >&2
@@ -591,9 +607,13 @@ fi
 case ":${PATH:-}:" in
   *":$BIN_DIR:"*) ;;
   *)
-    printf '\nAdd %s to your PATH:\n  export PATH="%s:$PATH"\n' "$BIN_DIR" "$BIN_DIR"
+    printf '\nAdd Hexu to your PATH:\n  export PATH=%s:"$PATH"\n' "$(shell_quote "$BIN_DIR")"
     ;;
 esac
+
+if [ "$PREFIX" != "$default_prefix" ]; then
+  printf '\nSet the install location when using hexu:\n  export HEXU_PREFIX=%s\n' "$(shell_quote "$PREFIX")"
+fi
 
 if [ -n "$app_missing" ]; then
   installed="command and the daemon are"
@@ -613,7 +633,8 @@ fi
 printf '\nNext steps:\n'
 if [ -n "$daemon_missing" ]; then
   [ -z "$client" ] || printf '  %s to connect to another computer.\n' "$client"
-  printf '  Run "hexu install" once hexu-server is published.\n'
+  printf '  Once hexu-server is published, run:\n'
+  retry_command
 elif [ -n "$client" ]; then
   printf '  %s. Its setup starts the daemon and finds your coding tools.\n' "$client"
 else

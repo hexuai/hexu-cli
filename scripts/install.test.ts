@@ -614,7 +614,7 @@ esac
 
   const done = await install({ linux: true, existing: "none" });
   assert.equal(done.status, 0, done.output);
-  assert.match(done.output, /hexu-server is not published for linux-x64 yet.*hexu install/);
+  assert.match(done.output, /hexu-server is not published for linux-x64 yet/);
   assert.deepEqual(done.commands, ["hexu", "hexu-ui"]);
   assert.equal(done.calls, "skills install --all\n");
   assert.equal(
@@ -638,7 +638,8 @@ test("Linux installer preserves other daemon install failures", async () => {
   const done = await install({ linux: true, existing: "none" });
   assert.equal(done.status, 7, done.output);
   assert.match(done.output, /invalid checksum/);
-  assert.match(done.output, /daemon is not\. Run ".*\/hexu install" to try again/);
+  assert.match(done.output, /To retry the server installation:/);
+  assert.match(done.output, /^  HEXU_PREFIX=.*\/hexu' install$/m);
   assert.deepEqual(done.commands, ["hexu"]);
 });
 
@@ -669,12 +670,13 @@ test("installs the macOS CLI, app and skills when no daemon release is published
   ]) {
     const done = await install({ existing: "none", env: { DAEMON_ERROR: error } });
     assert.equal(done.status, 0, done.output);
-    assert.match(done.output, new RegExp(`hexu-server is not published for ${HOST} yet.*hexu install`));
+    assert.match(done.output, new RegExp(`hexu-server is not published for ${HOST} yet`));
     assert.equal(done.version, "one");
     assert.deepEqual(done.commands, ["hexu"]);
     assert.equal(done.calls, "skills install --all\n");
     assert.match(done.output, /Open hexu\.app to connect to another computer/);
-    assert.match(done.output, /Run "hexu install" once hexu-server is published/);
+    assert.match(done.output, /Once hexu-server is published, run:/);
+    assert.match(done.output, /^  HEXU_PREFIX=.*\/hexu' install$/m);
     assert.doesNotMatch(done.output, /setup starts the daemon/);
   }
 });
@@ -684,7 +686,8 @@ test("macOS installer preserves other daemon install failures", async () => {
   const done = await install({ existing: "none", env: { DAEMON_ERROR: "cannot reach github.com" } });
   assert.equal(done.status, 3, done.output);
   assert.match(done.output, /cannot reach github\.com/);
-  assert.match(done.output, /daemon is not\. Run ".*\/hexu install" to try again/);
+  assert.match(done.output, /To retry the server installation:/);
+  assert.match(done.output, /^  HEXU_PREFIX=.*\/hexu' install$/m);
   assert.equal(done.calls, undefined);
 });
 
@@ -753,6 +756,34 @@ test("ends with headless or desktop next steps", async () => {
 
   const desktop = await install({ linux: true, existing: "none", env: { DISPLAY: ":0" } });
   assert.match(desktop.output, /Next steps:\n {2}Run hexu-ui/);
+});
+
+test("prints runnable setup and retry commands for a custom prefix", async () => {
+  if (IS_MAC) return;
+  const prefix = join(root, "Hexu's files $(printf wrong)");
+  const env = { HEXU_PREFIX: prefix };
+  linuxRelease();
+  const installed = await install({ linux: true, existing: "none", env });
+  assert.equal(installed.status, 0, installed.output);
+  const setup = installed.output.match(/^  export (?:PATH|HEXU_PREFIX)=.*$/gm);
+  assert.equal(setup?.length, 2, installed.output);
+  assert.equal(
+    execFileSync("sh", ["-c", `${setup!.join("\n")}\nprintf '%s\\n' "$HEXU_PREFIX" "$(command -v hexu)"`], { encoding: "utf8" }),
+    `${prefix}\n${join(prefix, "bin", "hexu")}\n`,
+  );
+
+  reset(true);
+  releaseIn(CLI_REPO, "hexu-v1.1.8", {
+    "hexu-linux-x64": `#!/bin/sh
+if [ "$#" -gt 1 ]; then exit 7; fi
+printf '%s\\n' "$1" "$HEXU_PREFIX"
+`,
+  });
+  const failed = await install({ linux: true, existing: "none", env });
+  assert.equal(failed.status, 7, failed.output);
+  const retry = failed.output.match(/^  HEXU_PREFIX=.* install$/m);
+  assert.ok(retry, failed.output);
+  assert.equal(execFileSync("sh", ["-c", retry[0]], { encoding: "utf8" }), `install\n${prefix}\n`);
 });
 
 test("warns when the Linux desktop client does not run and keeps the rest", async () => {
@@ -898,7 +929,7 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
       const partialHome = mkdtempSync(join(root, "real-partial-"));
       const partial = await runRealInstallSh(partialHome);
       assert.equal(partial.status, 0, partial.output);
-      assert.match(partial.output, /hexu-server is not published for linux-x64 yet.*hexu install/);
+      assert.match(partial.output, /hexu-server is not published for linux-x64 yet/);
       assert.deepEqual(readdirSync(join(partial.prefix, "bin")), ["hexu", "hexu-ui"]);
       assert.equal(existsSync(join(partial.prefix, "share", "applications", "hexu.desktop")), true);
       assert.equal(existsSync(join(partialHome, ".agents", "skills", "hexu", "SKILL.md")), true);
