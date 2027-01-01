@@ -549,7 +549,7 @@ mod tests {
     }
     #[test]
     fn exit_codes_are_unique_and_contiguous() {
-        assert_eq!(SPEC.arr("errors").len(), 12);
+        assert_eq!(SPEC.arr("errors").len(), 13);
         for (i, kind) in [
             "internal",
             "usage",
@@ -563,6 +563,7 @@ mod tests {
             "unsupported",
             "daemon",
             "locked",
+            "permission",
         ]
         .into_iter()
         .enumerate()

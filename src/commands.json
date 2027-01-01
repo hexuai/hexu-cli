@@ -2856,7 +2856,8 @@
                   "workspace-memory",
                   "workspace-swap",
                   "workspace-cpu",
-                  "workspace-tasks"
+                  "workspace-tasks",
+                  "update-channel"
                 ]
               },
               {
@@ -2912,7 +2913,8 @@
             "workspace-memory",
             "workspace-swap",
             "workspace-cpu",
-            "workspace-tasks"
+            "workspace-tasks",
+            "update-channel"
           ],
           "description": "setting to use"
         },
@@ -2951,7 +2953,8 @@
             "workspace-memory",
             "workspace-swap",
             "workspace-cpu",
-            "workspace-tasks"
+            "workspace-tasks",
+            "update-channel"
           ]
         },
         {
@@ -2999,7 +3002,8 @@
             "workspace-memory",
             "workspace-swap",
             "workspace-cpu",
-            "workspace-tasks"
+            "workspace-tasks",
+            "update-channel"
           ],
           "description": "setting to use"
         },
@@ -3045,7 +3049,8 @@
             "workspace-memory",
             "workspace-swap",
             "workspace-cpu",
-            "workspace-tasks"
+            "workspace-tasks",
+            "update-channel"
           ]
         },
         {
@@ -3102,7 +3107,8 @@
             "workspace-memory",
             "workspace-swap",
             "workspace-cpu",
-            "workspace-tasks"
+            "workspace-tasks",
+            "update-channel"
           ],
           "description": "setting to use"
         },
@@ -3142,7 +3148,8 @@
             "workspace-memory",
             "workspace-swap",
             "workspace-cpu",
-            "workspace-tasks"
+            "workspace-tasks",
+            "update-channel"
           ]
         },
         {
@@ -3693,6 +3700,68 @@
       ]
     },
     {
+      "name": "headless",
+      "description": "Read one prompt from stdin and stream NDJSON until the turn settles.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--provider",
+          "type": "string",
+          "description": "provider for a new agent"
+        },
+        {
+          "name": "--resume",
+          "type": "string",
+          "description": "existing agent ID, unique prefix, or exact title"
+        },
+        {
+          "name": "--cwd",
+          "type": "path",
+          "description": "new agent directory (defaults to the current directory)"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home"
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "daemon endpoint"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "timeout",
+        "parse",
+        "io",
+        "usage",
+        "daemon",
+        "permission"
+      ],
+      "cardinality": "bounded",
+      "output_fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "enum": [
+            "session",
+            "event",
+            "result"
+          ]
+        },
+        {
+          "name": "agent_id",
+          "type": "string"
+        }
+      ],
+      "examples": [
+        "hexu headless --provider PROVIDER < prompt.txt",
+        "hexu headless --resume AGENT_ID < follow-up.txt"
+      ]
+    },
+    {
       "name": "events",
       "description": "Stream live read-only daemon, agent, workspace, and terminal events. Streams timestamped lines in text mode or newline-delimited JSON with --json until interrupted (SIGINT, SIGTERM, or closed stdout).",
       "effects": "read_only",
@@ -3928,6 +3997,12 @@
       "exit_code": 12,
       "retryable": true,
       "description": "Another hexu is changing the installation."
+    },
+    {
+      "kind": "permission",
+      "exit_code": 13,
+      "retryable": false,
+      "description": "The agent is waiting for permission or input."
     }
   ]
 }
