@@ -622,10 +622,8 @@ fn home_overrides_and_logs() {
             .unwrap(),
     );
     assert_eq!(
-        j["home"],
-        json!(
-            f.path(".hexu/server/paseo")
-        )
+        Path::new(j["home"].as_str().unwrap()),
+        f.path(".hexu/server/paseo"),
     );
 }
 #[cfg(unix)]
