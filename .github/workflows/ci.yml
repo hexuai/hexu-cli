@@ -81,6 +81,8 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
           ONNXRUNTIME_NODE_INSTALL: skip
+          # The type check of the daemon needs more than the 2 GB that Node allows here.
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           node scripts/npm-retry.mjs ci --include-workspace-root \
             --workspace=@getpaseo/protocol --workspace=@getpaseo/relay \
