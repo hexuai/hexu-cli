@@ -42,23 +42,35 @@ printf '[Desktop Entry]\\nName=hexu\\nExec=hexu-ui\\nIcon=hexu\\n' > "$2/hexu.de
 def check_install(hexu: str) -> None:
     """Installs and updates from a stand-in for GitHub whose programs are shell scripts."""
     host = Path(hexu).name.removeprefix("hexu-")
-    names = [f"hexud-{host}"] + (["hexu-ui-linux-x64"] if host == "linux-x64" else [])
+    names = [f"hexu-server-{host}"] + (["hexu-ui-linux-x64"] if host == "linux-x64" else [])
     files: dict[str, bytes] = {}
-    latest = "v1.2.3-1"
+    server_latest = "hexu-server-v1.2.3-1"
+    ui_latest = "hexu-ui-v1.2.3-1"
 
-    def release(tag: str, *programs: str) -> None:
+    def release(server_tag: str, ui_tag: str, *programs: str) -> None:
         for name, program in zip(names, programs):
+            if name.startswith("hexu-ui-"):
+                repo, tag = "maci0/hexu-ui", ui_tag
+            else:
+                repo, tag = "maci0/hexu-server", server_tag
             digest = hashlib.sha256(program.encode()).hexdigest()
-            files[f"/download/{tag}/{name}"] = program.encode()
-            files[f"/download/{tag}/{name}.sha256"] = f"{digest}  {name}\n".encode()
+            files[f"/{repo}/releases/download/{tag}/{name}"] = program.encode()
+            files[f"/{repo}/releases/download/{tag}/{name}.sha256"] = f"{digest}  {name}\n".encode()
 
     class GitHub(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            path = self.path.removeprefix("/maci0/hexu/releases")
+            path = self.path
+            latest_tag = (
+                server_latest
+                if path == "/maci0/hexu-server/releases/latest"
+                else ui_latest
+                if path == "/maci0/hexu-ui/releases/latest"
+                else None
+            )
             body = files.get(path, b"")
-            self.send_response(302 if path == "/latest" else 200 if path in files else 404)
-            if path == "/latest":
-                self.send_header("Location", self.path.replace("latest", f"tag/{latest}"))
+            self.send_response(302 if latest_tag is not None else 200 if path in files else 404)
+            if latest_tag is not None:
+                self.send_header("Location", path.replace("latest", f"tag/{latest_tag}"))
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -98,7 +110,7 @@ def check_install(hexu: str) -> None:
         other.write_text("other install", encoding="utf-8")
         has_ui = len(names) > 1
         apps_dir = Path(root) / "share/applications"
-        release("v1.2.3-1", PASEO % "one", UI)
+        release(server_latest, ui_latest, PASEO % "one", UI)
         done = run("install")
         assert done.returncode == 0 and json.loads(done.stdout)["changed"], done
         assert f"left {other}, not a hexu link" in done.stderr, done
@@ -113,8 +125,9 @@ def check_install(hexu: str) -> None:
             assert os.readlink(links / command) == str(opt / "current" / command)
         assert json.loads(run("install").stdout)["changed"] is False
 
-        latest = "v1.2.3-2"
-        release(latest, OLD_PASEO % "two", "#!/bin/sh\nexit 127\n")
+        server_latest = "hexu-server-v1.2.3-2"
+        ui_latest = "hexu-ui-v1.2.3-2"
+        release(server_latest, ui_latest, OLD_PASEO % "two", "#!/bin/sh\nexit 127\n")
         done = run("install")
         assert done.returncode == 0 and ("left out hexu-ui" in done.stderr) == has_ui, done
         assert installed() == ("two", False)
@@ -134,12 +147,15 @@ def check_install(hexu: str) -> None:
         other.unlink()
         other.symlink_to("/another/installation/paseo")
 
-        latest = "v1.2.3-3"
-        release(latest, PASEO % "three", UI)
-        files[f"/download/{latest}/{names[-1]}"] += b"#"
+        server_latest = "hexu-server-v1.2.3-3"
+        ui_latest = "hexu-ui-v1.2.3-3"
+        release(server_latest, ui_latest, PASEO % "three", UI)
+        tamper_repo = "maci0/hexu-ui" if has_ui else "maci0/hexu-server"
+        tamper_tag = ui_latest if has_ui else server_latest
+        files[f"/{tamper_repo}/releases/download/{tamper_tag}/{names[-1]}"] += b"#"
         done = run("install")
         assert done.returncode != 0 and "checksum mismatch" in done.stderr, done
-        release(latest, "#!/bin/sh\nexit 1\n", UI)
+        release(server_latest, ui_latest, "#!/bin/sh\nexit 1\n", UI)
         done = run("install")
         assert done.returncode != 0 and "could not unpack itself" in done.stderr, done
         assert installed() == ("two", False)
@@ -175,16 +191,17 @@ def check_install(hexu: str) -> None:
 
         # Exercise `hexu update --check`, `--only hexu-ui`, and Linux `--appimage`.
         (links / "hexud").unlink()
-        latest = "v1.2.3-4"
-        release(latest, PASEO % "four", UI)
+        server_latest = "hexu-server-v1.2.3-4"
+        ui_latest = "hexu-ui-v1.2.3-4"
+        release(server_latest, ui_latest, PASEO % "four", UI)
         if has_ui:
             appimage_name = "hexu-ui-linux-x64.AppImage"
             appimage_body = (UI + "# appimage-v4\n").encode()
             appimage_sum = hashlib.sha256(appimage_body).hexdigest()
-            files[f"/download/{latest}/{appimage_name}"] = appimage_body
-            files[f"/download/{latest}/{appimage_name}.sha256"] = f"{appimage_sum}  {appimage_name}\n".encode()
+            files[f"/maci0/hexu-ui/releases/download/{ui_latest}/{appimage_name}"] = appimage_body
+            files[f"/maci0/hexu-ui/releases/download/{ui_latest}/{appimage_name}.sha256"] = f"{appimage_sum}  {appimage_name}\n".encode()
         chk = json.loads(run("update", "--check").stdout)
-        assert chk["tag"] == latest and chk["paseo_update_available"] is True and chk["update_available"] is True, chk
+        assert chk["tag"] == server_latest and chk["paseo_update_available"] is True and chk["update_available"] is True, chk
         done = run("install")
         assert done.returncode == 0 and installed() == ("four", has_ui), done
         chk_done = json.loads(run("update", "--check", "--only", "hexud").stdout)

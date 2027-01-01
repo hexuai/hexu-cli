@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 
-REPO="${HEXU_REPO:-maci0/hexu}"
+CLI_REPO="${HEXU_CLI_REPO:-${HEXU_REPO:-maci0/hexu-cli}}"
+UI_REPO="${HEXU_UI_REPO:-${HEXU_REPO:-maci0/hexu-ui}}"
+SERVER_REPO="${HEXU_SERVER_REPO:-${HEXU_REPO:-maci0/hexu-server}}"
 PREFIX="${HEXU_PREFIX:-$HOME/.local}"
 BIN_DIR="$PREFIX/bin"
 
@@ -40,7 +42,6 @@ fi
 
 github_base="${HEXU_GITHUB:-https://github.com}"
 github_base="${github_base%/}"
-releases="$github_base/$REPO/releases"
 if [ "$github_base" = "https://github.com" ]; then
   api_base="https://api.github.com"
 else
@@ -65,39 +66,62 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Whether release $1 has file $2. Ends the script if GitHub gives no clear answer.
+repo_cache_key() {
+  printf '%s' "$1" | tr '/.' '__'
+}
+
+# Prints the tag that $1/releases/latest redirects to, or nothing if unavailable.
+latest_tag_for() {
+  latest_url="$github_base/$1/releases/latest"
+  tag="$(curl -fsS -o /dev/null -w '%{redirect_url}' "$latest_url" 2>/dev/null || true)"
+  tag="${tag##*/releases/tag/}"
+  case "$tag" in
+    '' | */*) return 0 ;;
+  esac
+  printf '%s\n' "$tag"
+}
+
+# Whether release $2 in repo $1 has file $3. Ends the script if GitHub gives no clear answer.
 has_file() {
-  code="$(curl -sSL -o /dev/null -w '%{http_code}' "$releases/download/$1/$2.sha256")" || exit 1
+  file_url="$github_base/$1/releases/download/$2/$3.sha256"
+  code="$(curl -sSL -o /dev/null -w '%{http_code}' "$file_url")" || exit 1
   case "$code" in
     200) return 0 ;;
     404) return 1 ;;
   esac
-  printf '%s/download/%s/%s.sha256: HTTP %s\n' "$releases" "$1" "$2" "$code" >&2
+  printf '%s: HTTP %s\n' "$file_url" "$code" >&2
   exit 1
 }
 
-# Prints the newest non-draft, non-prerelease tag containing asset $1 from GitHub's releases API,
-# or nothing when the API is unavailable or no matching release exists.
+# Prints the newest non-draft, non-prerelease tag in repo $1 containing asset $2 for track $3
+# from GitHub's releases API, or nothing when the API is unavailable or no matching release exists.
 api_release_with() {
-  if [ ! -f "$tmp_dir/releases.api.done" ]; then
+  repo="$1"
+  target_asset="$2"
+  track="$3"
+  key="$(repo_cache_key "$repo")"
+  cache_json="$tmp_dir/releases.$key.json"
+  cache_done="$tmp_dir/releases.$key.done"
+  if [ ! -f "$cache_done" ]; then
     curl -fsSL \
       -H 'Accept: application/vnd.github+json' \
       -H 'User-Agent: hexu-install' \
-      "$api_base/repos/$REPO/releases?per_page=100" \
-      -o "$tmp_dir/releases.json" 2>/dev/null || rm -f "$tmp_dir/releases.json"
-    : >"$tmp_dir/releases.api.done"
+      "$api_base/repos/$repo/releases?per_page=100" \
+      -o "$cache_json" 2>/dev/null || rm -f "$cache_json"
+    : >"$cache_done"
   fi
-  if [ ! -s "$tmp_dir/releases.json" ]; then
+  if [ ! -s "$cache_json" ]; then
     return 0
   fi
-  awk -v target="$1" '
+  awk -v target="$target_asset" -v track="$track" '
     function matches_track(tag) {
-      if (target ~ /^hexu-/ && target !~ /^hexu-ui-/) return tag ~ /^hexu-v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$/
-      return tag ~ /^(hexu-ui-v|v)[0-9]/
+      if (track == "hexu") return tag ~ /^hexu-v[0-9]+\.[0-9]+\.[0-9]+(-[1-9][0-9]*)?$/
+      if (track == "ui") return tag ~ /^(hexu-ui-v|v)[0-9]/
+      return tag ~ /^(hexu-server-v|v)[0-9]/
     }
     function cmp_tag(a, b,   ta, tb, na, nb, ia, ib, i, lim, va, vb, an, bn) {
-      ta = (index(a, "hexu-ui-v") == 1) ? 1 : 0
-      tb = (index(b, "hexu-ui-v") == 1) ? 1 : 0
+      ta = (index(a, "hexu-ui-v") == 1 || index(a, "hexu-server-v") == 1) ? 1 : 0
+      tb = (index(b, "hexu-ui-v") == 1 || index(b, "hexu-server-v") == 1) ? 1 : 0
       if (ta != tb) return ta - tb
       na = split(a, ia, /[^0-9]+/)
       nb = split(b, ib, /[^0-9]+/)
@@ -179,15 +203,15 @@ api_release_with() {
       }
     }
     END { if (best != "") print best }
-  ' "$tmp_dir/releases.json"
+  ' "$cache_json"
 }
 
-# Succeeds if release tag $1 is strictly newer than $2 (hexu-ui-v* sorts ahead of v*-hexu-*).
+# Succeeds if release tag $1 is strictly newer than $2 (dedicated component tags sort ahead of v*-hexu-*).
 tag_is_newer() {
   awk -v a="$1" -v b="$2" '
     BEGIN {
-      ta = (index(a, "hexu-ui-v") == 1) ? 1 : 0
-      tb = (index(b, "hexu-ui-v") == 1) ? 1 : 0
+      ta = (index(a, "hexu-ui-v") == 1 || index(a, "hexu-server-v") == 1) ? 1 : 0
+      tb = (index(b, "hexu-ui-v") == 1 || index(b, "hexu-server-v") == 1) ? 1 : 0
       if (ta != tb) exit (ta > tb ? 0 : 1)
       na = split(a, ia, /[^0-9]+/)
       nb = split(b, ib, /[^0-9]+/)
@@ -200,53 +224,67 @@ tag_is_newer() {
   '
 }
 
-# Prefer dedicated releases and fall back to bundled assets.
-component_release_with() {
-  api_tag="$(api_release_with "$1")"
-  if [ -n "$api_tag" ] && has_file "$api_tag" "$1"; then
-    printf '%s\n' "$api_tag"
-    return
-  fi
-  release_with "$1"
-}
-
-# Prints the latest release that has file $1, or nothing. The macOS files are added to a release
-# later than the others, or never, so an older release can be the latest one with them.
+# Prints the latest release in repo $1 (starting from latest tag $2) that has file $3 for track $4.
+# On macOS, assets can arrive later than Linux/Windows or never, so older releases are checked via Atom.
 release_with() {
-  if has_file "$latest" "$1"; then
-    printf '%s\n' "$latest"
+  rw_repo="$1"
+  rw_latest="$2"
+  rw_asset="$3"
+  rw_track="$4"
+  if [ -n "$rw_latest" ] && has_file "$rw_repo" "$rw_latest" "$rw_asset"; then
+    printf '%s\n' "$rw_latest"
     return
   fi
-  if [ "$os" != Darwin ]; then return; fi
-  curl -fsSL "$releases.atom" -o "$tmp_dir/releases.atom" || exit 1
+  if [ "$os" != Darwin ] || [ -z "$rw_latest" ]; then return; fi
+  rw_key="$(repo_cache_key "$rw_repo")"
+  rw_atom="$tmp_dir/releases.$rw_key.atom"
+  if [ ! -f "$rw_atom" ]; then
+    curl -fsSL "$github_base/$rw_repo/releases.atom" -o "$rw_atom" || exit 1
+  fi
   seen=""
-  for tag in $(sed -n 's|.*href="[^"]*/releases/tag/\([A-Za-z0-9._-]*\)".*|\1|p' "$tmp_dir/releases.atom"); do
-    if [ "$tag" = "$latest" ]; then seen=1; continue; fi
-    case "$tag" in v*) ;; *) continue ;; esac
-    if [ -n "$seen" ] && has_file "$tag" "$1"; then
+  for tag in $(sed -n 's|.*href="[^"]*/releases/tag/\([A-Za-z0-9._-]*\)".*|\1|p' "$rw_atom"); do
+    if [ "$tag" = "$rw_latest" ]; then seen=1; continue; fi
+    case "$rw_track:$tag" in
+      hexu:hexu-v*|hexu:v*) ;;
+      ui:hexu-ui-v*|ui:v*) ;;
+      server:hexu-server-v*|server:v*) ;;
+      *) continue ;;
+    esac
+    if [ -n "$seen" ] && has_file "$rw_repo" "$tag" "$rw_asset"; then
       printf '%s\n' "$tag"
       return
     fi
   done
 }
 
-# Downloads file $2 of release $1 into $tmp_dir and checks its sum.
+# Prefer dedicated releases via API and fall back to /releases/latest (and Atom on macOS).
+component_release_with() {
+  api_tag="$(api_release_with "$1" "$3" "$4")"
+  if [ -n "$api_tag" ] && has_file "$1" "$api_tag" "$3"; then
+    printf '%s\n' "$api_tag"
+    return
+  fi
+  release_with "$1" "$2" "$3" "$4"
+}
+
+# Downloads file $3 of release $2 from repo $1 into $tmp_dir and checks its SHA-256 sum.
 fetch() {
-  printf 'Downloading %s from %s...\n' "$2" "$1"
-  curl -fsSL "$releases/download/$1/$2" -o "$tmp_dir/$2" &&
-    curl -fsSL "$releases/download/$1/$2.sha256" -o "$tmp_dir/$2.sha256" &&
-    (cd "$tmp_dir" && sha256_check "$2.sha256")
+  printf 'Downloading %s from %s...\n' "$3" "$2"
+  curl -fsSL "$github_base/$1/releases/download/$2/$3" -o "$tmp_dir/$3" &&
+    curl -fsSL "$github_base/$1/releases/download/$2/$3.sha256" -o "$tmp_dir/$3.sha256" &&
+    (cd "$tmp_dir" && sha256_check "$3.sha256")
 }
 
 # Installs hexu.app into /Applications (or ~/Applications if not writable).
 install_app() {
   image=hexu-ui-macos.dmg
-  app_tag="$(component_release_with "$image")" || return 1
+  ui_latest="$(latest_tag_for "$UI_REPO")"
+  app_tag="$(component_release_with "$UI_REPO" "$ui_latest" "$image" "ui")" || return 1
   if [ -z "$app_tag" ]; then
     printf 'No release has hexu-ui for macOS yet. Run this script again later.\n' >&2
     return 1
   fi
-  fetch "$app_tag" "$image" || return 1
+  fetch "$UI_REPO" "$app_tag" "$image" || return 1
 
   system_apps="${HEXU_SYSTEM_APPLICATIONS:-/Applications}"
   if [ -d "$HOME/Applications/hexu.app" ]; then
@@ -313,22 +351,18 @@ install_app() {
   printf 'Installed hexu %s in %s\n' "$app_tag" "$app"
 }
 
-latest="$(curl -fsS -o /dev/null -w '%{redirect_url}' "$releases/latest")"
-latest="${latest##*/releases/tag/}"
-case "$latest" in
-  '' | */*)
-    printf 'No release found at %s/latest\n' "$releases" >&2
-    exit 1
-    ;;
-esac
-
+cli_latest="$(latest_tag_for "$CLI_REPO")"
 asset="hexu-$host"
-hexu_tag="$(component_release_with "$asset")"
+hexu_tag="$(component_release_with "$CLI_REPO" "$cli_latest" "$asset" "hexu")"
 if [ -z "$hexu_tag" ]; then
-  printf 'No release has %s yet\n' "$asset" >&2
+  if [ -z "$cli_latest" ]; then
+    printf 'No release found at %s/%s/releases/latest\n' "$github_base" "$CLI_REPO" >&2
+  else
+    printf 'No release has %s yet\n' "$asset" >&2
+  fi
   exit 1
 fi
-fetch "$hexu_tag" "$asset"
+fetch "$CLI_REPO" "$hexu_tag" "$asset"
 
 mkdir -p "$BIN_DIR"
 install -m 755 "$tmp_dir/$asset" "$new_hexu"
@@ -337,11 +371,13 @@ mv -f "$new_hexu" "$BIN_DIR/hexu"
 app_missing=""
 if [ "$os" = Darwin ] && ! install_app; then app_missing=1; fi
 
-# Ensures a fresh Linux x64 install gets the latest decoupled hexu-ui-v* release even when the
-# installed `hexu` in /releases/latest predates decoupled UI release discovery.
+# Ensures a fresh Linux x64 install gets the latest hexu-ui-v* release from maci0/hexu-ui.
 install_newer_linux_ui() {
   ui_asset="hexu-ui-linux-x64"
-  ui_tag="$(api_release_with "$ui_asset")"
+  ui_tag="$(api_release_with "$UI_REPO" "$ui_asset" "ui")"
+  if [ -z "$ui_tag" ]; then
+    ui_tag="$(latest_tag_for "$UI_REPO")"
+  fi
   if [ -z "$ui_tag" ]; then
     return 0
   fi
@@ -359,10 +395,10 @@ install_newer_linux_ui() {
   if [ -n "$installed_ui_tag" ] && ! tag_is_newer "$ui_tag" "$installed_ui_tag"; then
     return 0
   fi
-  if ! has_file "$ui_tag" "$ui_asset"; then
+  if ! has_file "$UI_REPO" "$ui_tag" "$ui_asset"; then
     return 0
   fi
-  fetch "$ui_tag" "$ui_asset" || return 0
+  fetch "$UI_REPO" "$ui_tag" "$ui_asset" || return 0
   chmod 755 "$tmp_dir/$ui_asset"
   if ! "$tmp_dir/$ui_asset" --version </dev/null >/dev/null 2>&1; then
     return 0
@@ -380,14 +416,40 @@ install_newer_linux_ui() {
   printf 'Installed hexu-ui %s\n' "$ui_tag"
 }
 
-# On macOS a daemon build can arrive later than the CLI.
-daemon_tag="$latest"
+# On macOS a server build can arrive later than Linux/Windows. Prefer hexu-server-<host>,
+# with graceful fallback to legacy hexud-<host> if an older release only published hexud-.
+server_latest="$(latest_tag_for "$SERVER_REPO")"
+server_asset="hexu-server-$host"
+legacy_server_asset="hexud-$host"
+daemon_tag=""
+daemon_asset=""
 if [ "$os" = Darwin ]; then
-  daemon_tag="$(release_with "hexud-$host")"
+  primary_daemon_tag="$(component_release_with "$SERVER_REPO" "$server_latest" "$server_asset" "server")"
+  if [ -n "$primary_daemon_tag" ] && [ "$primary_daemon_tag" = "$server_latest" ]; then
+    daemon_tag="$primary_daemon_tag"
+    daemon_asset="$server_asset"
+  else
+    legacy_daemon_tag="$(component_release_with "$SERVER_REPO" "$server_latest" "$legacy_server_asset" "server")"
+    if [ -n "$primary_daemon_tag" ] && [ -n "$legacy_daemon_tag" ]; then
+      if tag_is_newer "$legacy_daemon_tag" "$primary_daemon_tag"; then
+        daemon_tag="$legacy_daemon_tag"
+        daemon_asset="$legacy_server_asset"
+      else
+        daemon_tag="$primary_daemon_tag"
+        daemon_asset="$server_asset"
+      fi
+    elif [ -n "$primary_daemon_tag" ]; then
+      daemon_tag="$primary_daemon_tag"
+      daemon_asset="$server_asset"
+    elif [ -n "$legacy_daemon_tag" ]; then
+      daemon_tag="$legacy_daemon_tag"
+      daemon_asset="$legacy_server_asset"
+    fi
+  fi
 fi
-if [ -n "$daemon_tag" ] && [ "$daemon_tag" != "$latest" ]; then
-  fetch "$daemon_tag" "hexud-$host"
-  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/hexud-$host" </dev/null
+if [ -n "$daemon_tag" ] && [ "$daemon_tag" != "$server_latest" ]; then
+  fetch "$SERVER_REPO" "$daemon_tag" "$daemon_asset"
+  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/$daemon_asset" </dev/null
 else
   HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install </dev/null
 fi

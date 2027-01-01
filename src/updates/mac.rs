@@ -27,7 +27,7 @@ pub(super) fn update(
     let disk = media.path().join("disk");
     fs::create_dir(&disk)?;
     let dmg = media.path().join("hexu-ui-macos.dmg");
-    asset(c, tag, "hexu-ui-macos.dmg", sum, &dmg)?;
+    asset(c, UI_REPO, tag, "hexu-ui-macos.dmg", sum, &dmg)?;
     let stage = tempfile::tempdir_in(&root)?;
     let staged = stage.path().join("hexu.app");
     if !Command::new("hdiutil")

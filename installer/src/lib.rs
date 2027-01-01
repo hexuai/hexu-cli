@@ -301,12 +301,13 @@ fn install_cli(
         component: Component::Cli,
         status: StepStatus::Active("Fetching checksum".into()),
     });
-    let expected = net.fetch_checksum(&target.tag, &target.asset)?;
+    let expected = net.fetch_checksum(&target.repo, &target.tag, &target.asset)?;
 
     fs_ops::mkdir(bin_dir)?;
     let stage = tempfile::tempdir_in(bin_dir)?;
     let staged = stage.path().join(format!("hexu{EXE}"));
     net.download_verified(
+        &target.repo,
         &target.tag,
         &target.asset,
         &expected,
@@ -361,10 +362,11 @@ fn download_ui_staged(
         component: Component::Ui,
         status: StepStatus::Active("Fetching checksum".into()),
     });
-    let expected = net.fetch_checksum(&target.tag, &target.asset)?;
+    let expected = net.fetch_checksum(&target.repo, &target.tag, &target.asset)?;
 
     let staged = stage_dir.join(stored_name);
     net.download_verified(
+        &target.repo,
         &target.tag,
         &target.asset,
         &expected,
@@ -518,13 +520,14 @@ fn install_daemon_and_place_ui(
         component: Component::Daemon,
         status: StepStatus::Active("Fetching checksum".into()),
     });
-    let expected = net.fetch_checksum(&daemon_target.tag, &daemon_target.asset)?;
+    let expected = net.fetch_checksum(&daemon_target.repo, &daemon_target.tag, &daemon_target.asset)?;
 
     let stage = tempfile::Builder::new()
         .prefix(".installer-stage-")
         .tempdir_in(&opt_dir)?;
     let downloaded = stage.path().join(&daemon_target.asset);
     net.download_verified(
+        &daemon_target.repo,
         &daemon_target.tag,
         &daemon_target.asset,
         &expected,
@@ -575,14 +578,24 @@ fn install_daemon_and_place_ui(
         if net::safe_tag(v) {
             v.to_owned()
         } else {
-            daemon_target.tag.trim_start_matches('v').to_owned()
+            daemon_target
+                .tag
+                .strip_prefix("hexu-server-v")
+                .or_else(|| daemon_target.tag.strip_prefix('v'))
+                .unwrap_or(&daemon_target.tag)
+                .to_owned()
         }
     } else if daemon_target.asset.starts_with("hexu-server-") && probe_version(&downloaded) {
         // Standalone hexu-server binary that does not use self-unpacking.
         fs_ops::mkdir(&files)?;
         let bin_name = format!("hexu-server{EXE}");
         fs::rename(&downloaded, files.join(&bin_name))?;
-        daemon_target.tag.trim_start_matches('v').to_owned()
+        daemon_target
+            .tag
+            .strip_prefix("hexu-server-v")
+            .or_else(|| daemon_target.tag.strip_prefix('v'))
+            .unwrap_or(&daemon_target.tag)
+            .to_owned()
     } else {
         return Err(InstallerError::new(
             "io",
@@ -733,7 +746,7 @@ pub fn run_install(
             "not_found",
             format!("no release found for {}", net::hexu_asset()),
         )
-        .hint("check https://github.com/maci0/hexu/releases and retry later")
+        .hint("check https://github.com/maci0/hexu-cli/releases and retry later")
     })?;
 
     let hexu_exe = install_cli(net, &cli_target, &bin_dir, cancelled, &mut on_event)?;

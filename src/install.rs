@@ -8,7 +8,7 @@ mod url_handlers;
 pub const BY_HAND: &str = "left with hexu rollback";
 pub const UI_MARK: &str = "X-hexu-Managed=true";
 pub fn release_bin(dir: &Path) -> Option<PathBuf> {
-    ["hexud", "paseo"]
+    ["hexu-server", "hexud", "paseo"]
         .map(|n| dir.join(format!("{n}{EXE}")))
         .into_iter()
         .find(|p| p.is_file())
@@ -97,7 +97,7 @@ impl Paths {
             if name == "hexu-ui" {
                 t.starts_with(&self.opt)
             } else {
-                ["paseo", "hexud"]
+                ["paseo", "hexud", "hexu-server"]
                     .iter()
                     .any(|n| *t == self.opt.join("current").join(n))
             }
@@ -115,7 +115,7 @@ impl Paths {
                         if name == "hexu-ui" {
                             n == "hexu-ui.exe"
                         } else {
-                            n == "hexud.exe" || n == "paseo.exe"
+                            n == "hexu-server.exe" || n == "hexud.exe" || n == "paseo.exe"
                         }
                     })
             });

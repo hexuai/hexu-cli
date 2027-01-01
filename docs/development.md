@@ -11,14 +11,14 @@
 Run the full locked unit and CLI test suites:
 
 ```sh
-HOME=/home/maci gust cargo test --locked -j 64
-HOME=/home/maci gust cargo test --manifest-path installer/Cargo.toml --locked -j 64
+gust cargo test --locked -j 64
+gust cargo test --manifest-path installer/Cargo.toml --locked -j 64
 ```
 
 Build and run the CLI integration suite:
 
 ```sh
-HOME=/home/maci gust cargo build --locked --bin hexu -j 64
+gust cargo build --locked --bin hexu -j 64
 python3 scripts/hexu-check.py target/debug/hexu
 node --test scripts/install.test.ts
 ```

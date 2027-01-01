@@ -428,7 +428,7 @@ impl GitHub {
     fn publish(&self, tag: &str, body: &str) {
         let body = format!("#!/bin/sh\n{body}").into_bytes();
         let mut files = self.files.lock().unwrap();
-        let at = format!("/maci0/hexu/releases/download/{tag}/hexu-linux-x64");
+        let at = format!("/maci0/hexu-cli/releases/download/{tag}/hexu-linux-x64");
         files.insert(
             format!("{at}.sha256"),
             format!("{:x}  hexu\n", Sha256::digest(&body)).into_bytes(),
@@ -436,7 +436,7 @@ impl GitHub {
         files.insert(at, body);
         let list = json!([{"tag_name": tag, "assets": [{"name": "hexu-linux-x64"}]}]);
         files.insert(
-            "/repos/maci0/hexu/releases".into(),
+            "/repos/maci0/hexu-cli/releases".into(),
             list.to_string().into_bytes(),
         );
     }
@@ -542,15 +542,19 @@ fn a_hexu_that_does_not_work_is_replaced_by_the_one_before_it() {
     });
 }
 impl GitHub {
-    /// Lists the daemon release `tag` next to what is there.
+    /// Lists the daemon and UI release `tag` in their split repositories.
     fn publish_daemon(&self, tag: &str) {
         let mut files = self.files.lock().unwrap();
-        let list = files.get_mut("/repos/maci0/hexu/releases").unwrap();
-        let mut j: Value = serde_json::from_slice(list).unwrap();
-        let rows = j.as_array_mut().unwrap();
-        rows.retain(|r| r["tag_name"].as_str().unwrap().starts_with("hexu-"));
-        rows.push(json!({"tag_name": tag, "assets": [{"name": "hexud-linux-x64"}, {"name": "hexu-ui-linux-x64"}]}));
-        *list = j.to_string().into_bytes();
+        let server_list = json!([{"tag_name": tag, "assets": [{"name": "hexu-server-linux-x64"}]}]);
+        files.insert(
+            "/repos/maci0/hexu-server/releases".into(),
+            server_list.to_string().into_bytes(),
+        );
+        let ui_list = json!([{"tag_name": tag, "assets": [{"name": "hexu-ui-linux-x64"}]}]);
+        files.insert(
+            "/repos/maci0/hexu-ui/releases".into(),
+            ui_list.to_string().into_bytes(),
+        );
     }
 }
 #[test]
