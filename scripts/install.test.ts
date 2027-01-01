@@ -18,9 +18,9 @@ const HEXU = `hexu-${HOST}`;
 const SERVER = `hexu-server-${HOST}`;
 const LEGACY_PASEO = `hexud-${HOST}`;
 const DMG = "hexu-ui-macos.dmg";
-const CLI_REPO = "/maci0/hexu-cli";
-const UI_REPO = "/maci0/hexu-ui";
-const SERVER_REPO = "/maci0/hexu-server";
+const CLI_REPO = "/hexuai/hexu-cli";
+const UI_REPO = "/hexuai/hexu-ui";
+const SERVER_REPO = "/hexuai/hexu-server";
 const realBackend = process.env.HEXU_E2E_BACKEND;
 
 type ApiRelease = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Array<{ name: string }> };
@@ -506,7 +506,7 @@ test("falls back cleanly to /releases/latest when the releases API is unavailabl
   assert.equal(JSON.parse(done.record!).tag, "v0.23.0-hexu-12");
 });
 
-test("installs newer decoupled hexu-ui-v* binary on Linux x64 from maci0/hexu-ui", async () => {
+test("installs newer decoupled hexu-ui-v* binary on Linux x64 from hexuai/hexu-ui", async () => {
   if (IS_MAC) return;
   reset(true);
   const linuxHexu = `#!/bin/sh
@@ -607,7 +607,7 @@ test("installs the macOS CLI, app and skills when no daemon release is published
     `no release found for ${HOST}`,
     `${github()}${SERVER_REPO}/releases/latest does not exist`,
     `${github()}${SERVER_REPO}/releases/download/hexu-server-v0.23.2-1/${LEGACY_PASEO}.sha256 does not exist`,
-    `no release found for maci0/hexu-server\nsee: ${github()}${SERVER_REPO}/releases`,
+    `no release found for hexuai/hexu-server\nsee: ${github()}${SERVER_REPO}/releases`,
   ]) {
     const done = await install({ existing: "none", env: { DAEMON_ERROR: error } });
     assert.equal(done.status, 0, done.output);

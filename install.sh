@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-CLI_REPO="${HEXU_CLI_REPO:-${HEXU_REPO:-maci0/hexu-cli}}"
-UI_REPO="${HEXU_UI_REPO:-${HEXU_REPO:-maci0/hexu-ui}}"
-SERVER_REPO="${HEXU_SERVER_REPO:-${HEXU_REPO:-maci0/hexu-server}}"
+CLI_REPO="${HEXU_CLI_REPO:-${HEXU_REPO:-hexuai/hexu-cli}}"
+UI_REPO="${HEXU_UI_REPO:-${HEXU_REPO:-hexuai/hexu-ui}}"
+SERVER_REPO="${HEXU_SERVER_REPO:-${HEXU_REPO:-hexuai/hexu-server}}"
 PREFIX="${HEXU_PREFIX:-$HOME/.local}"
 BIN_DIR="$PREFIX/bin"
 
@@ -21,7 +21,7 @@ case "$os/$arch" in
     host="darwin-x64"
     ;;
   MINGW*/*|MSYS*/*|CYGWIN*/*)
-    printf 'On Windows, download and run hexu-installer-windows-x64.exe from https://github.com/maci0/hexu/releases\n' >&2
+    printf 'On Windows, download and run hexu-installer-windows-x64.exe from https://github.com/hexuai/hexu/releases\n' >&2
     exit 1
     ;;
   *)
@@ -416,7 +416,7 @@ ui_left_out() {
   printf 'Warning: hexu-ui was not updated. The rest is installed; run this script again to retry.\n' >&2
 }
 
-# Ensures a fresh Linux x64 install gets the latest hexu-ui-v* release from maci0/hexu-ui.
+# Ensures a fresh Linux x64 install gets the latest hexu-ui-v* release from hexuai/hexu-ui.
 install_newer_linux_ui() {
   ui_asset="hexu-ui-linux-x64"
   ui_tag="$(api_release_with "$UI_REPO" "$ui_asset" "ui")"

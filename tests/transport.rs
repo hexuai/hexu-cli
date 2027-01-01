@@ -220,32 +220,32 @@ mod releases {
                 }
             }
             let mut status = "200 OK";
-            let body = if path.starts_with("/repos/maci0/hexu-cli/releases") {
+            let body = if path.starts_with("/repos/hexuai/hexu-cli/releases") {
                 json!([
                     {"tag_name": TAG, "assets": [{"name": "hexu-linux-x64"}]},
                     {"tag_name": "hexu-v999.0.0", "draft": true, "assets": [{"name": "hexu-linux-x64"}]}
                 ])
                 .to_string()
-            } else if path.starts_with("/repos/maci0/hexu-server/releases") {
+            } else if path.starts_with("/repos/hexuai/hexu-server/releases") {
                 json!([
                     {"tag_name": "hexu-server-v5.1.2-3", "assets": [{"name": "hexu-server-linux-x64"}]},
                     {"tag_name": "v5.0.0-hexu-1", "assets": [{"name": "hexud-linux-x64"}]}
                 ])
                 .to_string()
-            } else if path.starts_with("/repos/maci0/hexu-ui/releases") {
+            } else if path.starts_with("/repos/hexuai/hexu-ui/releases") {
                 json!([
                     {"tag_name": "hexu-ui-v3.0.1", "assets": [{"name": "hexu-ui-linux-x64.AppImage"}]}
                 ])
                 .to_string()
-            } else if path == "/maci0/hexu-server/releases/latest" {
-                status = "302 Found\r\nLocation: /maci0/hexu-server/releases/tag/v5.0.0-hexu-1";
+            } else if path == "/hexuai/hexu-server/releases/latest" {
+                status = "302 Found\r\nLocation: /hexuai/hexu-server/releases/tag/v5.0.0-hexu-1";
                 String::new()
-            } else if path == "/maci0/hexu-ui/releases/download/hexu-ui-v3.0.1/hexu-ui-linux-x64.AppImage.sha256" {
+            } else if path == "/hexuai/hexu-ui/releases/download/hexu-ui-v3.0.1/hexu-ui-linux-x64.AppImage.sha256" {
                 "f".repeat(64)
-            } else if path == "/maci0/hexu-cli/releases/download/hexu-v900.1.2-3/hexu-linux-x64.sha256" {
+            } else if path == "/hexuai/hexu-cli/releases/download/hexu-v900.1.2-3/hexu-linux-x64.sha256" {
                 format!("{checksum}  hexu-linux-x64\n")
             } else {
-                assert_eq!(path, "/maci0/hexu-cli/releases/download/hexu-v900.1.2-3/hexu-linux-x64");
+                assert_eq!(path, "/hexuai/hexu-cli/releases/download/hexu-v900.1.2-3/hexu-linux-x64");
                 program.to_owned()
             };
             write!(

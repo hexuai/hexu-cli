@@ -428,7 +428,7 @@ impl GitHub {
     fn publish(&self, tag: &str, body: &str) {
         let body = format!("#!/bin/sh\n{body}").into_bytes();
         let mut files = self.files.lock().unwrap();
-        let at = format!("/maci0/hexu-cli/releases/download/{tag}/hexu-linux-x64");
+        let at = format!("/hexuai/hexu-cli/releases/download/{tag}/hexu-linux-x64");
         files.insert(
             format!("{at}.sha256"),
             format!("{:x}  hexu\n", Sha256::digest(&body)).into_bytes(),
@@ -436,7 +436,7 @@ impl GitHub {
         files.insert(at, body);
         let list = json!([{"tag_name": tag, "assets": [{"name": "hexu-linux-x64"}]}]);
         files.insert(
-            "/repos/maci0/hexu-cli/releases".into(),
+            "/repos/hexuai/hexu-cli/releases".into(),
             list.to_string().into_bytes(),
         );
     }
@@ -547,12 +547,12 @@ impl GitHub {
         let mut files = self.files.lock().unwrap();
         let server_list = json!([{"tag_name": tag, "assets": [{"name": "hexu-server-linux-x64"}]}]);
         files.insert(
-            "/repos/maci0/hexu-server/releases".into(),
+            "/repos/hexuai/hexu-server/releases".into(),
             server_list.to_string().into_bytes(),
         );
         let ui_list = json!([{"tag_name": tag, "assets": [{"name": "hexu-ui-linux-x64"}]}]);
         files.insert(
-            "/repos/maci0/hexu-ui/releases".into(),
+            "/repos/hexuai/hexu-ui/releases".into(),
             ui_list.to_string().into_bytes(),
         );
     }
