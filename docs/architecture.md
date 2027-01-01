@@ -1,21 +1,46 @@
 # Architecture
 
-`hexu-cli` owns the user-facing command line, self-installer, update lifecycle, skill distribution, and SSH host bootstrapping for hexu.
+`hexu-cli` owns the user-facing command line, Windows installer, update lifecycle, skill distribution, and SSH host bootstrapping for Hexu.
 
 ## Crate split
 
-The repository keeps two independent Rust crates so the portable CLI stays minimal and free of desktop or Win32 GUI dependencies:
+The repository keeps the portable CLI and the Windows GUI installer in separate Rust crates.
 
-| Crate | Manifest | Output |
+| Crate | Manifest | Release assets |
 | --- | --- | --- |
-| `hexu` | `Cargo.toml` | `hexu-linux-x64`, `hexu-windows-x64.exe`, `hexu-darwin-{arm64,x64}` |
-| `hexu-installer` | `installer/Cargo.toml` | `hexu-installer-windows-x64.exe` |
+| `hexu` | [Cargo.toml](../Cargo.toml) | `hexu-linux-x64`, `hexu-windows-x64.exe`, `hexu-darwin-{arm64,x64}` |
+| `hexu-installer` | [installer/Cargo.toml](../installer/Cargo.toml) | Builds `hexu-installer.exe`, published as `hexu-installer-windows-x64.exe` |
+
+## Component releases
+
+The installer and updater resolve each component from its own repository and tag series.
+
+| Release repository | Tag series | Delivers |
+| --- | --- | --- |
+| [maci0/hexu-cli](https://github.com/maci0/hexu-cli/releases) | `hexu-v*` | CLI and Windows installer |
+| [maci0/hexu-ui](https://github.com/maci0/hexu-ui/releases) | `hexu-ui-v*` | UI builds and platform packages |
+| [maci0/hexu-server](https://github.com/maci0/hexu-server/releases) | `hexu-server-v*` | Self-extracting bundle with the gateway, sibling backend binaries, and bundled plugins |
+
+`hexu-server-v1.0.0` is the gateway release tag. The bundled `hexu-paseo` backend comes from the fork's `0.23.2-tp` line and has its own version. `hexu update --check` shows available component updates.
+
+## Managed server
+
+The CLI installs and manages the `hexu-server` service. In Hexu 1.0, that service runs `hexu-server daemon run`. On the default TCP path, the standalone Tokio gateway listens on `127.0.0.1:6767` and forwards traffic to the active backend on a private local endpoint. SSH connections target the server on the remote host.
+
+```mermaid
+flowchart LR
+    CLI["hexu CLI"] -->|"Install and manage"| Gateway["hexu-server daemon run: Tokio gateway"]
+    Installer["Windows installer"] -->|"Install"| Gateway
+    Gateway <-->|"Private local endpoint"| Backend["Active backend: hexu-paseo in 1.0"]
+```
+
+In 1.0 the Paseo backend still handles wire protocol, authentication, and pairing. The server's `Backend` trait gives the CLI and installer a stable service entry point as more backends are added. See the [server architecture](https://github.com/maci0/hexu-server/blob/main/docs/architecture.md) for launcher, forwarding, and process ownership.
 
 ## Compile-time assets
 
 - `src/commands.json` is deflate-compressed by `build.rs` into `OUT_DIR/commands.json.deflate` for `hexu schema` and help output.
 - `VERSION` defines the base CLI version; `HEXU_RELEASE_TAG` overrides it for tagged release builds (`hexu-vX.Y.Z[-N]`).
-- `skills/` holds first-class hexu skills embedded by `build.rs`; `ui-skills/` holds UI skill snapshots referenced by `src/skills/catalog.rs`. If a sibling `../hexu-paseo/skills` checkout (or `HEXU_PASEO_DIR`) is present, compatibility skills are embedded as well.
+- `skills/` holds first-class Hexu skills embedded by `build.rs`. `ui-skills/` holds UI skill snapshots referenced by `src/skills/catalog.rs`. A sibling `../hexu-paseo/skills` checkout or `HEXU_PASEO_DIR` adds compatibility skills.
 
 ## Install and home layout
 
