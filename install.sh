@@ -455,7 +455,7 @@ install_newer_linux_ui() {
     "$staged_ui" --version </dev/null >/dev/null 2>&1 &&
     mv -f "$staged_ui" "$ui_dir/hexu-ui" || {
     rm -f "$staged_ui"
-    rmdir "$ui_dir" 2>/dev/null || true
+    rmdir "$PREFIX/opt/hexu/hexu-ui" 2>/dev/null || true
     printf 'Warning: hexu-ui %s does not run on this system (it needs glibc 2.28 or newer and desktop libraries).\n' "$ui_tag" >&2
     ui_left_out
     return 0

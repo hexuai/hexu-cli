@@ -294,7 +294,9 @@ mod releases {
             } else {
                 "0".repeat(64)
             };
-            let server = thread::spawn(move || serve(l, 3, program, &sum));
+            // A damaged download is fetched three times before it is given up.
+            let requests = if valid { 3 } else { 5 };
+            let server = thread::spawn(move || serve(l, requests, program, &sum));
             let out = Command::new(&target)
                 .env("HEXU_GITHUB", url)
                 .env("HEXU_PREFIX", tmp.path())

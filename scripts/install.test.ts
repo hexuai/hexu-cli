@@ -585,7 +585,9 @@ test("Linux installer preserves other daemon install failures", async () => {
 /** A Linux CLI that records its calls, and a UI that answers `--version`. */
 function linuxRelease(ui = "#!/bin/sh\necho hexu-ui 1.0.1\n"): void {
   reset(true);
-  releaseIn(CLI_REPO, "hexu-v1.1.7", { "hexu-linux-x64": hexu("hexu-v1.1.7") });
+  // Like `hexu install`, it leaves a current release for the desktop client to go into.
+  const cli = `#!/bin/sh\necho "hexu-v1.1.7 $1" >> "$HEXU_PREFIX/calls"\nmkdir -p "$HEXU_PREFIX/opt/hexu/current"\n`;
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { "hexu-linux-x64": cli });
   releaseIn(UI_REPO, "hexu-ui-v1.0.1", { "hexu-ui-linux-x64": ui });
 }
 
@@ -596,7 +598,7 @@ test("retries a download that breaks off", async () => {
   const done = await install({ linux: true, existing: "none" });
   assert.equal(done.status, 0, done.output);
   assert.match(done.output, /failed, trying again/);
-  assert.equal(done.calls, "hexu-v1.1.7 install \n");
+  assert.equal(done.calls, "hexu-v1.1.7 install\n");
 });
 
 test("says how to retry when a download keeps failing, and installs nothing", async () => {
