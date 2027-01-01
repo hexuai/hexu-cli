@@ -1129,13 +1129,7 @@ unsafe fn paint_welcome_card(g: *mut GpGraphics, state: &AppState, card: RectLog
             false,
         );
 
-        let items = [
-            ("hexu", "Command line tool in bin"),
-            ("hexu-ui", "Native desktop app"),
-            ("hexud", "Background service when published for Windows"),
-            ("Setup", "User PATH, Start Menu shortcut and bundled skills"),
-        ];
-        for (i, (name, desc)) in items.iter().enumerate() {
+        for (i, (name, desc)) in super::WELCOME_ITEMS.iter().enumerate() {
             let ry = card.y + 50.0 + (i as f32) * 32.0;
             // Subtle dot marker in quiet slate (amber stays reserved for cursor + Install CTA).
             fill_circle(g, x + 5.0, ry + 10.0, 3.0, COL_MUTED);
@@ -1145,23 +1139,23 @@ unsafe fn paint_welcome_card(g: *mut GpGraphics, state: &AppState, card: RectLog
                 RectLogical {
                     x: x + 18.0,
                     y: ry,
-                    w: 76.0,
+                    w: 96.0,
                     h: 20.0,
                 },
                 13.0,
                 true,
                 COL_INK,
                 StringAlignmentNear,
-                false,
+                true,
                 false,
             );
             draw_text(
                 g,
                 desc,
                 RectLogical {
-                    x: x + 96.0,
+                    x: x + 116.0,
                     y: ry,
-                    w: inner_w - 96.0,
+                    w: inner_w - 116.0,
                     h: 20.0,
                 },
                 12.5,
@@ -1438,24 +1432,7 @@ unsafe fn paint_done_card(g: *mut GpGraphics, outcome: &InstallOutcome, card: Re
 
         draw_line(g, x, card.y + 76.0, x + inner_w, card.y + 76.0, 1.0, COL_LINE);
 
-        let mut rows: Vec<(&str, String)> = vec![("hexu CLI", outcome.hexu_tag.clone())];
-        if let Some(tag) = &outcome.ui_tag {
-            rows.push(("hexu-ui", tag.clone()));
-        }
-        if let Some(tag) = &outcome.daemon_tag {
-            rows.push(("hexud", tag.clone()));
-        }
-        rows.push((
-            "User PATH",
-            if outcome.path_updated {
-                "Added (open a new terminal to use hexu)".into()
-            } else {
-                "Already configured".into()
-            },
-        ));
-        if outcome.shortcut_path.is_some() {
-            rows.push(("Start Menu", "Shortcut created".into()));
-        }
+        let rows = super::done_summary_rows(outcome);
 
         let max_rows = if outcome.warnings.is_empty() { 5 } else { 4 };
         for (i, (k, v)) in rows.iter().take(max_rows).enumerate() {

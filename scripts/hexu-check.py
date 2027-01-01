@@ -7,6 +7,7 @@ import hashlib
 import http.server
 import json
 import os
+import platform
 import socket
 import struct
 import subprocess
@@ -39,9 +40,24 @@ printf '[Desktop Entry]\\nName=hexu\\nExec=hexu-ui\\nIcon=hexu\\n' > "$2/hexu.de
 """
 
 
+def detect_host(hexu: str) -> str:
+    name = Path(hexu).name.removesuffix(".exe")
+    if name.startswith("hexu-") and name != "hexu-":
+        return name.removeprefix("hexu-")
+    os_name = "darwin" if sys.platform == "darwin" else "windows" if os.name == "nt" else sys.platform
+    machine = platform.machine().lower()
+    arch = {
+        "x86_64": "x64",
+        "amd64": "x64",
+        "aarch64": "arm64",
+        "arm64": "arm64",
+    }.get(machine, machine)
+    return f"{os_name}-{arch}"
+
+
 def check_install(hexu: str) -> None:
     """Installs and updates from a stand-in for GitHub whose programs are shell scripts."""
-    host = Path(hexu).name.removeprefix("hexu-")
+    host = detect_host(hexu)
     names = [f"hexu-server-{host}"] + (["hexu-ui-linux-x64"] if host == "linux-x64" else [])
     files: dict[str, bytes] = {}
     server_latest = "hexu-server-v1.2.3-1"
@@ -766,6 +782,9 @@ def main() -> None:
             "PASEO_HOME": str(Path(root) / "daemon home"),
             "HEXU_GITHUB": "http://127.0.0.1:9",
         }
+        # Keep the isolated temp XDG_CONFIG_HOME from talking to a host user systemd session.
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        env.pop("XDG_RUNTIME_DIR", None)
 
         def run(*args: str) -> subprocess.CompletedProcess[str]:
             done = subprocess.run(

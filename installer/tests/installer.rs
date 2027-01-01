@@ -483,3 +483,140 @@ fn windows_path_dedup_handles_quotes_spaces_and_idempotency() {
     // Second merge is a no-op.
     assert_eq!(merge_windows_path(&added, r"C:\Users\Ada\.local\bin"), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn progress_marks_ui_done_immediately_after_verification_before_hexu_server_starts() {
+    struct EnvGuard {
+        key: &'static str,
+        prev: Option<std::ffi::OsString>,
+    }
+    impl EnvGuard {
+        fn set(key: &'static str, val: &str) -> Self {
+            let prev = std::env::var_os(key);
+            unsafe {
+                std::env::set_var(key, val);
+            }
+            Self { key, prev }
+        }
+    }
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.prev {
+                    Some(v) => std::env::set_var(self.key, v),
+                    None => std::env::remove_var(self.key),
+                }
+            }
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cli_log = tmp.path().join("cli.log");
+    let cli_asset = net::hexu_asset();
+    let (ui_asset, _) = net::ui_asset().unwrap();
+    let server_asset = format!("hexu-server-{}", net::host());
+
+    let mut files = HashMap::new();
+    add_asset(&mut files, CLI_REPO, "hexu-v1.1.7", &cli_asset, fake_hexu_cli(&cli_log));
+    add_asset(&mut files, UI_REPO, "hexu-ui-v1.2.0", ui_asset, fake_hexu_ui());
+    add_asset(
+        &mut files,
+        SERVER_REPO,
+        "hexu-server-v0.24.0-1",
+        &server_asset,
+        fake_hexu_server_standalone(),
+    );
+
+    let releases = HashMap::from([
+        (
+            CLI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-v1.1.7", "draft": false, "prerelease": false, "assets": [{"name": cli_asset}]}]),
+        ),
+        (
+            UI_REPO.to_owned(),
+            json!([{"tag_name": "hexu-ui-v1.2.0", "draft": false, "prerelease": false, "assets": [{"name": ui_asset}]}]),
+        ),
+        (
+            SERVER_REPO.to_owned(),
+            json!([{"tag_name": "hexu-server-v0.24.0-1", "draft": false, "prerelease": false, "assets": [{"name": server_asset}]}]),
+        ),
+    ]);
+    let latest = HashMap::from([
+        (CLI_REPO.to_owned(), "hexu-v1.1.7".to_owned()),
+        (UI_REPO.to_owned(), "hexu-ui-v1.2.0".to_owned()),
+        (SERVER_REPO.to_owned(), "hexu-server-v0.24.0-1".to_owned()),
+    ]);
+    let server = MockGitHub::start(releases, latest, files);
+
+    let _gh = EnvGuard::set("HEXU_GITHUB", &server.base_url());
+    let config = InstallConfig {
+        prefix: tmp.path().join("progress-prefix"),
+        paseo_home: tmp.path().join("paseo"),
+        skip_system_integration: true,
+        timeout_secs: 10,
+    };
+    let cancel = AtomicBool::new(false);
+    let mut step_events: Vec<(Component, StepStatus)> = Vec::new();
+    let outcome = run_install(&config, &cancel, |event| {
+        if let ProgressEvent::Step { component, status } = event {
+            step_events.push((component, status));
+        }
+    })
+    .unwrap();
+    assert_eq!(outcome.ui_tag.as_deref(), Some("hexu-ui-v1.2.0"));
+    assert_eq!(outcome.daemon_tag.as_deref(), Some("hexu-server-v0.24.0-1"));
+
+    let ui_verifying_idx = step_events
+        .iter()
+        .position(|(c, s)| *c == Component::Ui && *s == StepStatus::Verifying)
+        .expect("hexu-ui should emit Verifying");
+    let ui_done_indices: Vec<usize> = step_events
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (c, s))| {
+            (*c == Component::Ui && matches!(s, StepStatus::Done(tag) if tag == "hexu-ui-v1.2.0"))
+                .then_some(i)
+        })
+        .collect();
+    assert_eq!(
+        ui_done_indices.len(),
+        1,
+        "hexu-ui must emit Done exactly once: {step_events:?}"
+    );
+    let ui_done_idx = ui_done_indices[0];
+    assert!(
+        ui_done_idx > ui_verifying_idx,
+        "hexu-ui Done must follow Verifying: {step_events:?}"
+    );
+
+    let first_daemon_work_idx = step_events
+        .iter()
+        .position(|(c, s)| *c == Component::Daemon && *s != StepStatus::Pending)
+        .expect("hexu-server should emit work progress");
+    assert!(
+        ui_done_idx < first_daemon_work_idx,
+        "hexu-ui must be marked Done before hexu-server begins (ui_done={ui_done_idx}, daemon_start={first_daemon_work_idx}): {step_events:?}"
+    );
+
+    assert!(
+        step_events.iter().any(|(c, s)| {
+            *c == Component::Daemon
+                && matches!(s, StepStatus::Done(tag) if tag == "hexu-server-v0.24.0-1")
+        }),
+        "hexu-server should finish Done: {step_events:?}"
+    );
+
+    // Also confirm headless CLI output uses hexu-server and never prints hexud.
+    let out = installer_cmd(&tmp, &server.base_url(), &["--yes", "--no-launch"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("hexu-server background service"), "stdout:\n{stdout}");
+    assert!(stdout.contains("hexu-server: hexu-server-v0.24.0-1"), "stdout:\n{stdout}");
+    assert!(
+        !stdout.to_ascii_lowercase().contains("hexud"),
+        "headless output must not contain stale hexud labels:\n{stdout}"
+    );
+}

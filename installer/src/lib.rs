@@ -123,10 +123,39 @@ impl Component {
         match self {
             Self::Cli => "hexu command line tool",
             Self::Ui => "hexu-ui desktop app",
-            Self::Daemon => "hexud background service",
+            Self::Daemon => "hexu-server background service",
             Self::Integration => "PATH, Start Menu shortcut and skills",
         }
     }
+}
+
+pub const WELCOME_ITEMS: [(&str, &str); 4] = [
+    ("hexu", "Command line tool in bin"),
+    ("hexu-ui", "Native desktop app"),
+    ("hexu-server", "Background service when published for Windows"),
+    ("Setup", "User PATH, Start Menu shortcut and bundled skills"),
+];
+
+pub fn done_summary_rows(outcome: &InstallOutcome) -> Vec<(&'static str, String)> {
+    let mut rows: Vec<(&'static str, String)> = vec![("hexu CLI", outcome.hexu_tag.clone())];
+    if let Some(tag) = &outcome.ui_tag {
+        rows.push(("hexu-ui", tag.clone()));
+    }
+    if let Some(tag) = &outcome.daemon_tag {
+        rows.push(("hexu-server", tag.clone()));
+    }
+    rows.push((
+        "User PATH",
+        if outcome.path_updated {
+            "Added (open a new terminal to use hexu)".into()
+        } else {
+            "Already configured".into()
+        },
+    ));
+    if outcome.shortcut_path.is_some() {
+        rows.push(("Start Menu", "Shortcut created".into()));
+    }
+    rows
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -394,6 +423,10 @@ fn download_ui_staged(
         .hint("try downloading again or install hexu-ui later with hexu update --only ui"));
     }
 
+    on_event(ProgressEvent::Step {
+        component: Component::Ui,
+        status: StepStatus::Done(target.tag.clone()),
+    });
     on_event(ProgressEvent::OverallPercent(0.60));
     Ok(staged)
 }
@@ -488,10 +521,6 @@ fn install_daemon_and_place_ui(
             fs_ops::replace_executable(staged, &ui_dest)?;
             fs_ops::write_private(&ui_dir.join(".hexu-ui-tag"), format!("{ui_tag}\n"))?;
             link_ui_launcher(&opt_dir, &bin_dir, &ui_dest, warnings)?;
-            on_event(ProgressEvent::Step {
-                component: Component::Ui,
-                status: StepStatus::Done(ui_tag.to_owned()),
-            });
             Some(ui_dest)
         } else {
             None
@@ -608,7 +637,7 @@ fn install_daemon_and_place_ui(
         let target = files.join(stored);
         fs_ops::replace_executable(staged, &target)?;
         fs_ops::write_private(&files.join(".hexu-ui-tag"), format!("{ui_tag}\n"))?;
-        ui_rel_name = Some((stored.to_owned(), ui_tag.to_owned()));
+        ui_rel_name = Some(stored.to_owned());
     }
 
     fs_ops::write_private(&files.join(".hexu-tag"), format!("{}\n", daemon_target.tag))?;
@@ -634,7 +663,7 @@ fn install_daemon_and_place_ui(
         warnings,
     )?;
 
-    let ui_installed = if let Some((stored, ui_tag)) = ui_rel_name {
+    let ui_installed = if let Some(stored) = ui_rel_name {
         let active_dir = if cfg!(windows) {
             final_dir.clone()
         } else {
@@ -642,10 +671,6 @@ fn install_daemon_and_place_ui(
         };
         let ui_dest = active_dir.join(stored);
         link_ui_launcher(&opt_dir, &bin_dir, &ui_dest, warnings)?;
-        on_event(ProgressEvent::Step {
-            component: Component::Ui,
-            status: StepStatus::Done(ui_tag),
-        });
         Some(ui_dest)
     } else {
         None
@@ -929,10 +954,10 @@ pub fn run_headless(args: &Args) -> i32 {
         Ok(outcome) => {
             println!("\nInstalled hexu {} to {}", outcome.hexu_tag, outcome.prefix.display());
             if let Some(ui_tag) = &outcome.ui_tag {
-                println!("  hexu-ui: {ui_tag}");
+                println!("  hexu-ui:     {ui_tag}");
             }
             if let Some(daemon_tag) = &outcome.daemon_tag {
-                println!("  hexud:   {daemon_tag}");
+                println!("  hexu-server: {daemon_tag}");
             }
             for warning in &outcome.warnings {
                 eprintln!("warning: {warning}");
@@ -994,6 +1019,64 @@ mod tests {
         assert_eq!(
             format_transfer(10 * 1024 * 1024, Some(20 * 1024 * 1024), 5.0 * 1024.0 * 1024.0),
             "10.0 MB / 20.0 MB  (5.0 MB/s)"
+        );
+    }
+
+    #[test]
+    fn gui_copy_and_component_titles_use_hexu_server_not_hexud() {
+        assert_eq!(Component::Daemon.title(), "hexu-server background service");
+        for component in Component::ALL {
+            assert!(
+                !component.title().to_ascii_lowercase().contains("hexud"),
+                "stale hexud label in component title: {}",
+                component.title()
+            );
+        }
+
+        assert!(
+            WELCOME_ITEMS.iter().any(|(name, _)| *name == "hexu-server"),
+            "welcome screen must list hexu-server"
+        );
+        for (name, desc) in WELCOME_ITEMS {
+            assert!(
+                !name.to_ascii_lowercase().contains("hexud")
+                    && !desc.to_ascii_lowercase().contains("hexud"),
+                "stale hexud label in welcome item: {name}: {desc}"
+            );
+        }
+
+        let outcome = InstallOutcome {
+            prefix: PathBuf::from(r"C:\Users\Alex\.local"),
+            bin_dir: PathBuf::from(r"C:\Users\Alex\.local\bin"),
+            hexu_exe: PathBuf::from(r"C:\Users\Alex\.local\bin\hexu.exe"),
+            hexu_tag: "hexu-v1.1.7".into(),
+            ui_exe: Some(PathBuf::from(r"C:\Users\Alex\.local\opt\hexu\hexu-ui.exe")),
+            ui_tag: Some("hexu-ui-v1.2.0".into()),
+            daemon_exe: Some(PathBuf::from(r"C:\Users\Alex\.local\opt\hexu\hexu-server.exe")),
+            daemon_tag: Some("hexu-server-v0.24.0".into()),
+            path_updated: true,
+            shortcut_path: Some(PathBuf::from(r"C:\Users\Alex\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\hexu.lnk")),
+            url_handlers_registered: true,
+            warnings: Vec::new(),
+        };
+        let rows = done_summary_rows(&outcome);
+        assert!(
+            rows.iter()
+                .any(|(k, v)| *k == "hexu-server" && v == "hexu-server-v0.24.0"),
+            "done summary must label server as hexu-server: {rows:?}"
+        );
+        for (k, v) in &rows {
+            assert!(
+                !k.to_ascii_lowercase().contains("hexud")
+                    && !v.to_ascii_lowercase().contains("hexud"),
+                "stale hexud label in done summary row: {k}: {v}"
+            );
+        }
+
+        let gui_source = include_str!("gui_windows.rs");
+        assert!(
+            !gui_source.to_ascii_lowercase().contains("hexud"),
+            "gui_windows.rs must not contain stale hexud text"
         );
     }
 }
