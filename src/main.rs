@@ -227,6 +227,15 @@ fn warn(s: impl std::fmt::Display) {
     eprintln!("hexu: {s}")
 }
 fn run(c: &Cli) -> Result<i32> {
+    // Commands that cannot succeed change nothing.
+    if let Some(file) = c.get("file") {
+        updates::check_local(Path::new(file))?;
+    }
+    if matches!(c.command.as_str(), "start" | "restart")
+        || c.command == "service" && c.get("action") == Some("install")
+    {
+        Paths::new(c.get("home")).required()?;
+    }
     if matches!(c.command.as_str(), "install" | "start" | "restart")
         || c.command == "service" && c.get("action") == Some("install")
         || c.command == "migrate" && (c.has("fix") || c.has("apply")) && !c.has("dry-run")

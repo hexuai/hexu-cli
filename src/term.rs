@@ -196,7 +196,7 @@ pub fn table(headers: &[&str], rows: Vec<Vec<String>>) -> String {
     let mut lines = vec![headers.iter().map(|v| v.to_string()).collect::<Vec<_>>()];
     lines.extend(rows);
     let widths = (0..headers.len())
-        .map(|i| lines.iter().map(|l| l[i].len()).max().unwrap())
+        .map(|i| lines.iter().map(|l| l[i].chars().count()).max().unwrap())
         .collect::<Vec<_>>();
     lines
         .iter()

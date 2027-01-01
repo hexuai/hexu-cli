@@ -67,10 +67,8 @@ fn git(dir: &Path, args: &[&str]) -> Result {
         90,
     )?;
     if !output.status.success() {
-        return Err(error(
-            "io",
-            "Git checkout failed. Check the repository URL, access and ref.",
-        ));
+        return Err(error("io", "could not check out the plugin repository")
+            .hint("check the repository URL, access and ref"));
     }
     Ok(())
 }
@@ -102,9 +100,9 @@ fn remote_url(value: &str) -> Result<String> {
     {
         return Ok(value.to_owned());
     }
-    Err(usage(
-        "expected a local directory, owner/repo, https://host/repo or git@host:repo",
-    ))
+    Err(usage(format!(
+        "\"{value}\" is no local directory, owner/repo, https://host/repo or git@host:repo"
+    )))
 }
 
 impl Repo {
