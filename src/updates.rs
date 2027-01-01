@@ -913,6 +913,10 @@ fn repair(p: &Paths) -> Result {
         files::recover_executable(&program)?;
         files::sweep_executable(&program);
     }
+    for release in p.releases().into_iter().filter(|release| !release.yes("active")) {
+        let program = p.opt.join(release.s("directory")).join("hexu-ui.exe");
+        files::sweep_executable(&program);
+    }
     Ok(())
 }
 /// Keeps the present hexu-ui before the release `tag` takes its place, and has hexu-ui go back to it if the
