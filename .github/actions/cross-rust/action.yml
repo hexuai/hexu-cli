@@ -26,10 +26,23 @@ runs:
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
         fi
         echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+    - name: Find the Windows SDK cache
+      id: sdk
+      shell: bash
+      run: |
+        root="$RUNNER_TEMP"
+        if [[ "${{ runner.environment }}" == self-hosted ]]; then
+          root="$HOME/.cache/hexu-ci-tools/cross-rust"
+        fi
+        path="$root/hexu-xwin/xwin"
+        printf 'root=%s\npath=%s\n' "$root" "$path" >> "$GITHUB_OUTPUT"
+        if [[ -f "$path/DONE" ]]; then
+          echo 'local-hit=true' >> "$GITHUB_OUTPUT"
+        fi
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      if: runner.environment != 'self-hosted'
+      if: steps.sdk.outputs.local-hit != 'true'
       with:
-        path: ${{ runner.temp }}/hexu-xwin/xwin
+        path: ${{ steps.sdk.outputs.path }}
         key: hexu-xwin-x64-${{ hashFiles('scripts/ci-cross-rust.sh') }}
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: runner.environment != 'self-hosted'
@@ -41,8 +54,6 @@ runs:
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
+        HEXU_CROSS_ROOT: ${{ steps.sdk.outputs.root }}
       run: |
-        if [[ "${{ runner.environment }}" == self-hosted ]]; then
-          export HEXU_CROSS_ROOT="$HOME/.cache/hexu-ci-tools/cross-rust"
-        fi
         bash scripts/ci-cross-rust.sh "$TARGET"
