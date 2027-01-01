@@ -25,7 +25,7 @@ check() {
 }
 
 package_hexu() {
-  pkgdesc='Native Porffor-compiled hexud CLI, daemon supervisor, and worker'
+  pkgdesc='Native Porffor-compiled hexu-server CLI, daemon supervisor, and worker'
   depends=('git')
   conflicts=('turbopaseo')
   replaces=('turbopaseo')

@@ -1001,13 +1001,13 @@ fn format_status(
             .map_or(String::new(), |v| format!(" ({v})"));
         out.push(kv(
             s,
-            "hexud",
+            "Server",
             &format!("{t}{label} {} {}", s.dim("·"), s.dim(&short_path(path))),
         ));
     } else {
         out.push(kv(
             s,
-            "hexud",
+            "Server",
             &format!(
                 "{} {} {}",
                 s.yellow("not installed"),
@@ -1049,7 +1049,7 @@ fn doctor(c: &Cli, p: &Paths, cfg: settings::DaemonConfig) -> Result {
             let target = p.target(name);
             if target.as_ref() != Some(b) && !(name == "paseo" && target == Some(PathBuf::new())) {
                 issues.push(format!(
-                    "hexud launcher missing, broken or points outside this release: {}",
+                    "hexu-server launcher missing, broken or points outside this release: {}",
                     p.link(name).display()
                 ))
             }
@@ -1517,7 +1517,7 @@ mod tests {
         assert!(out.contains("Service     paseo.service (systemd · enabled · inactive)"));
         assert!(out.contains("Log         /home/tester/.paseo/daemon.log (4.0 MB)"));
         assert!(out.contains("Installation ────"));
-        assert!(out.contains("hexud       v0.23.2-hexu-11 · /opt/hexu/paseo-0.23.2"));
+        assert!(out.contains("Server      v0.23.2-hexu-11 · /opt/hexu/paseo-0.23.2"));
         assert!(out.contains("hexu-ui     hexu-ui-v1.1.14 · /opt/hexu/paseo-0.23.2/hexu-ui"));
         assert!(!out.contains("\x1b["));
     }
@@ -1560,6 +1560,6 @@ mod tests {
             None,
         );
         assert!(out.starts_with("○ hexu  not installed\n"));
-        assert!(out.contains("hexud       not installed · /opt"));
+        assert!(out.contains("Server      not installed · /opt"));
     }
 }

@@ -28,7 +28,7 @@ pub fn valid_lock(j: &Json) -> bool {
 pub fn lock(home: &Path) -> Option<Json> {
     read_lock(home).ok().flatten()
 }
-/// Why the daemon lock cannot be used. `hexud` does not start over such a file.
+/// Why the daemon lock cannot be used. hexu-server does not start over such a file.
 pub fn lock_error(home: &Path) -> Option<Error> {
     read_lock(home).err()
 }

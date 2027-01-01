@@ -2,7 +2,7 @@
   "clispec": "0.2",
   "name": "hexu",
   "version": "",
-  "description": "Installs and runs hexud, hexu's background service. It is experimental.",
+  "description": "Installs and runs hexu-server, hexu's background service. It is experimental.",
   "output": {
     "tty": "text",
     "piped": "json"
@@ -52,14 +52,14 @@
   "commands": [
     {
       "name": "install",
-      "description": "Install the latest release, or a local build. Installs the native CLI as hexud, seeds bundled plugins in ~/.hexu/server/paseo/plugins on fresh or hexu-managed homes (leaving unmigrated existing Paseo homes untouched until you run hexu migrate or hexu plugins sync), and on Linux x64 and Windows x64 installs the hexu-ui desktop client. Pass --appimage on Linux x64 to install hexu-ui as an AppImage. A local build needs its .sha256 file beside it and is always installed, with the hexu-ui beside it if there is one.",
+      "description": "Install the latest release, or a local build. Installs hexu-server, seeds bundled plugins in ~/.hexu/server/paseo/plugins on fresh or hexu-managed homes (leaving unmigrated existing Paseo homes untouched until you run hexu migrate or hexu plugins sync), and on Linux x64 and Windows x64 installs the hexu-ui desktop client. Pass --appimage on Linux x64 to install hexu-ui as an AppImage. A local build needs its .sha256 file beside it and is always installed, with the hexu-ui beside it if there is one.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
         {
           "name": "file",
           "type": "path",
-          "description": "local hexud build, as made by make dist"
+          "description": "local hexu-server build, as made by make dist"
         },
         {
           "name": "--appimage",
@@ -104,7 +104,7 @@
       "examples": [
         "hexu install",
         "hexu install --appimage",
-        "hexu install dist/hexud-linux-x64"
+        "hexu install dist/hexu-server-linux-x64"
       ]
     },
     {
@@ -112,7 +112,7 @@
       "aliases": [
         "upgrade"
       ],
-      "description": "Update hexu, hexud and hexu-ui to the latest releases. Resolves hexu (hexu-v*), hexud (hexu-server-v*) and hexu-ui (hexu-ui-v*) independently. Pass --check to inspect available updates without installing, --only to update one component (ui, daemon, hexu, hexud, or hexu-ui), --apply to switch a running daemon (can interrupt active agents), or --appimage on Linux x64 to use the AppImage. Run hexu reload or hexu restart to switch a running daemon to the installed release.",
+      "description": "Update hexu, hexu-server and hexu-ui to the latest releases. Resolves hexu (hexu-v*), hexu-server (hexu-server-v*) and hexu-ui (hexu-ui-v*) independently. Pass --check to inspect available updates without installing, --only to update one component (hexu, daemon or ui), --apply to switch a running daemon (can interrupt active agents), or --appimage on Linux x64 to use the AppImage. Run hexu reload or hexu restart to switch a running daemon to the installed release.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -126,12 +126,11 @@
           "type": "string",
           "enum": [
             "hexu",
-            "hexud",
             "hexu-ui",
             "daemon",
             "ui"
           ],
-          "description": "update only one component (daemon aliases hexud; ui aliases hexu-ui)"
+          "description": "update only one component (daemon is hexu-server; ui aliases hexu-ui)"
         },
         {
           "name": "--only-hexu",
@@ -146,7 +145,7 @@
         {
           "name": "--only-daemon",
           "type": "boolean",
-          "description": "update only hexud"
+          "description": "update only hexu-server"
         },
         {
           "name": "--appimage",
@@ -200,7 +199,7 @@
           "name": "current_tag",
           "type": "string",
           "nullable": true,
-          "description": "installed hexud release with --check"
+          "description": "installed hexu-server release with --check"
         },
         {
           "name": "current_hexu_ui_tag",
@@ -242,7 +241,7 @@
         {
           "name": "skipped",
           "type": "object",
-          "description": "releases left out for hexu, hexud and hexu-ui with --check, each with tag, restored, reason and at, or null"
+          "description": "releases left out for hexu, hexu-server and hexu-ui with --check, each with tag, restored, reason and at, or null"
         },
         {
           "name": "hexu_changed",
@@ -479,7 +478,7 @@
               "name": "managed",
               "type": "boolean",
               "nullable": true,
-              "description": "whether ExecStart runs hexud, null when unreadable (Linux)"
+              "description": "whether ExecStart runs hexu-server, null when unreadable (Linux)"
             }
           ],
           "description": "detected user service status"
@@ -1097,7 +1096,7 @@
     },
     {
       "name": "service",
-      "description": "Inspect or manage the hexud user service. Status is the default action. On Linux, install --force backs up and replaces a local unit without drop-ins. Installation enables the replacement for future starts. Use hexu migrate --apply to migrate an existing service in place.",
+      "description": "Inspect or manage the hexu-server user service. Status is the default action. On Linux, install --force backs up and replaces a local unit without drop-ins. Installation enables the replacement for future starts. Use hexu migrate --apply to migrate an existing service in place.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -1181,7 +1180,7 @@
               "name": "managed",
               "type": "boolean",
               "nullable": true,
-              "description": "whether ExecStart runs hexud, null when unreadable (Linux)"
+              "description": "whether ExecStart runs hexu-server, null when unreadable (Linux)"
             }
           ],
           "description": "detected user service status"
@@ -1575,7 +1574,7 @@
     },
     {
       "name": "releases",
-      "description": "List retained hexud releases and the rollback target.",
+      "description": "List retained hexu-server releases and the rollback target.",
       "effects": "read_only",
       "mutating": false,
       "args": [],
@@ -1619,7 +1618,7 @@
     },
     {
       "name": "rollback",
-      "description": "Go back to a retained hexud release, or with --only to an earlier hexu or hexu-ui. Defaults to the previous one. hexu update then leaves the newer one out unless --only names it. Run hexu restart to switch the daemon.",
+      "description": "Go back to a retained hexu-server release, or with --only to an earlier hexu or hexu-ui. Defaults to the previous one. hexu update then leaves the newer one out unless --only names it. Run hexu restart to switch the daemon.",
       "effects": "non_idempotent",
       "mutating": true,
       "args": [
@@ -1633,12 +1632,11 @@
           "type": "string",
           "enum": [
             "hexu",
-            "hexud",
             "hexu-ui",
             "daemon",
             "ui"
           ],
-          "description": "what to go back with (default: hexud; daemon aliases hexud; ui aliases hexu-ui)"
+          "description": "what to go back with (default: daemon, which is hexu-server; ui aliases hexu-ui)"
         }
       ],
       "errors": [
@@ -1655,7 +1653,7 @@
           "name": "directory",
           "type": "string",
           "nullable": true,
-          "description": "release folder of hexud"
+          "description": "release folder of hexu-server"
         },
         {
           "name": "tool",
@@ -1690,7 +1688,7 @@
     },
     {
       "name": "prune",
-      "description": "Delete old hexud releases, as an update does. Keeps the active release, the last 3 before it (see --keep) and releases in use.",
+      "description": "Delete old hexu-server releases, as an update does. Keeps the active release, the last 3 before it (see --keep) and releases in use.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -2974,7 +2972,7 @@
     },
     {
       "name": "ssh",
-      "description": "Connect to a remote daemon using ~/.ssh/config without manual relay pairing. Delegates transport to ssh so Host aliases, User, Port, IdentityFile, ProxyJump, and the SSH agent work automatically. Checks whether hexud is installed and running remotely (pass --bootstrap to install or start it), establishes a persistent local port forward, registers the endpoint in <PASEO_HOME>/hosts.json for hexu, and optionally opens hexu-ui. Pass --list to enumerate concrete Host aliases from ~/.ssh/config.",
+      "description": "Connect to a remote daemon using ~/.ssh/config without manual relay pairing. Delegates transport to ssh so Host aliases, User, Port, IdentityFile, ProxyJump, and the SSH agent work automatically. Checks whether hexu-server is installed and running remotely (pass --bootstrap to install or start it), establishes a persistent local port forward, registers the endpoint in <PASEO_HOME>/hosts.json for hexu, and optionally opens hexu-ui. Pass --list to enumerate concrete Host aliases from ~/.ssh/config.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -2991,7 +2989,7 @@
         {
           "name": "--bootstrap",
           "type": "boolean",
-          "description": "install and/or start hexud on the remote host via SSH if missing or stopped"
+          "description": "install and/or start hexu-server on the remote host via SSH if missing or stopped"
         },
         {
           "name": "--port",
@@ -3001,7 +2999,7 @@
         {
           "name": "--remote-port",
           "type": "integer",
-          "description": "remote hexud listen port (auto-detected from remote daemon config by default)"
+          "description": "remote hexu-server listen port (auto-detected from remote daemon config by default)"
         },
         {
           "name": "--no-open",

@@ -200,7 +200,7 @@ impl Plan {
                 &p.bin,
                 "path",
                 format!("{} is not on PATH", p.bin.display()),
-                format!("Commands installed by hexu (hexu, hexud, paseo, hexu-ui) will not be found in shells until {} is added to PATH.",p.bin.display()),
+                format!("Commands installed by hexu (hexu, hexu-ui, paseo) will not be found in shells until {} is added to PATH.",p.bin.display()),
                 &if cfg!(windows) {
                     format!("setx PATH \"{};%PATH%\"",p.bin.display())
                 }else if var("SHELL").is_some_and(|s|s.ends_with("/fish")){
@@ -413,7 +413,7 @@ impl Plan {
                 let path = exe.as_deref().unwrap_or(&p.home);
                 let cmd = sample(&PathBuf::from(format!("/proc/{id}/cmdline")));
                 let source = if path.starts_with(unpack()) {
-                    "standalone hexud".into()
+                    "standalone hexu-server".into()
                 } else if path.starts_with("/usr/lib/hexu") {
                     "system-packaged hexu".into()
                 } else if path.file_stem().is_some_and(|n| n == "bun") || cmd.contains("paseo-bun")
@@ -830,7 +830,7 @@ impl Plan {
                 "warning",
                 &d,
                 "standalone-unpack",
-                "Standalone hexud unpack directory",
+                "Standalone hexu-server unpack directory",
                 "Check for applications using the standalone binary.",
                 "",
             );
