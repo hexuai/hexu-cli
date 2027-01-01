@@ -111,6 +111,33 @@ fn select_server(list: &[Json], channel: Channel) -> Option<(&str, String)> {
         })
         .max_by_key(|(tag, _)| rank(tag))
 }
+/// The proxy of the environment for `addr`. None for this computer, and for SOCKS, which this build
+/// cannot use.
+fn proxy(addr: &str) -> Option<ureq::Proxy> {
+    let host = addr.split("://").nth(1).unwrap_or(addr);
+    if ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|local| host.starts_with(local))
+    {
+        return None;
+    }
+    ureq::Proxy::try_from_env().filter(|p| {
+        matches!(
+            p.protocol(),
+            ureq::ProxyProtocol::Http | ureq::ProxyProtocol::Https
+        )
+    })
+}
+/// How often a request or download is tried when the connection fails.
+const ATTEMPTS: u32 = 3;
+/// Whether asking again can help. A refused or unknown address stays that way.
+fn transient(e: &ureq::Error) -> bool {
+    match e {
+        ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(e) => e.kind() != io::ErrorKind::ConnectionRefused,
+        _ => false,
+    }
+}
 #[derive(Clone, Copy)]
 struct Net {
     deadline: Option<Instant>,
@@ -122,16 +149,35 @@ impl Net {
         redirect: bool,
         download: bool,
     ) -> Result<ureq::http::Response<ureq::Body>> {
+        let mut attempt = 1;
+        loop {
+            match self.request(url, redirect, download) {
+                // A deadline leaves no time to try again.
+                Err((_, true)) if self.deadline.is_none() && attempt < ATTEMPTS => {
+                    thread::sleep(Duration::from_secs(attempt.into()));
+                    attempt += 1;
+                }
+                done => return done.map_err(|(e, _)| e),
+            }
+        }
+    }
+    /// One try, and whether another one can succeed.
+    fn request(
+        self,
+        url: &str,
+        redirect: bool,
+        download: bool,
+    ) -> std::result::Result<ureq::http::Response<ureq::Body>, (Error, bool)> {
         let timeout = self.deadline.map_or(Duration::from_secs(30), |d| {
             d.saturating_duration_since(Instant::now())
         });
         let timed = || error("timeout", format!("{url}: no answer")).hint("try again");
         if timeout.is_zero() {
-            return Err(timed());
+            return Err((timed(), false));
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .user_agent("hexu")
-            .proxy(None)
+            .proxy(proxy(url))
             .max_redirects(if redirect { 10 } else { 0 })
             .max_redirects_will_error(false)
             .http_status_as_error(false)
@@ -146,19 +192,30 @@ impl Net {
             .get(url)
             .header("Connection", "close")
             .call()
-            .map_err(|e| match e {
-                ureq::Error::Timeout(_) => timed(),
-                _ => error(
-                    "unavailable",
-                    format!("cannot reach {}", url.split('/').nth(2).unwrap_or(url)),
-                )
-                .hint("check the network and try again"),
+            .map_err(|e| {
+                let again = transient(&e);
+                let e = match e {
+                    ureq::Error::Timeout(_) => timed(),
+                    _ => error(
+                        "unavailable",
+                        format!("cannot reach {}", url.split('/').nth(2).unwrap_or(url)),
+                    )
+                    .hint("check the network or proxy and try again"),
+                };
+                (e, again)
             })?;
         match r.status().as_u16() {
-            404 => Err(error("not_found", format!("{url} does not exist"))),
-            code if code >= 400 => {
-                Err(error("unavailable", format!("{url}: HTTP {code}")).hint("try again later"))
-            }
+            404 => Err((error("not_found", format!("{url} does not exist")), false)),
+            code @ (403 | 429) => Err((
+                error("unavailable", format!("{url}: HTTP {code}")).hint(
+                    "GitHub may be limiting requests from this network; wait a few minutes and try again",
+                ),
+                false,
+            )),
+            code if code >= 400 => Err((
+                error("unavailable", format!("{url}: HTTP {code}")).hint("try again later"),
+                code == 408 || code >= 500,
+            )),
             _ => Ok(r),
         }
     }
@@ -320,7 +377,55 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
         ui: desktop.map(String::from),
     })
 }
+/// Downloads `addr` to `dest`, from the start again if the connection breaks or the file is damaged.
 fn download(c: &Cli, addr: &str, what: &str, expected: &str, dest: &Path) -> Result {
+    let mut attempt = 1;
+    loop {
+        match receive(c, addr, what, expected, dest) {
+            Err(e) if attempt < ATTEMPTS && e.broken => {
+                match fs::remove_file(dest) {
+                    Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
+                c.note(format!("{}; trying again", e.error.message));
+                thread::sleep(Duration::from_secs(attempt.into()));
+                attempt += 1;
+            }
+            done => return done.map_err(|e| e.error),
+        }
+    }
+}
+/// A download that failed, and whether the transfer itself went wrong.
+struct Failed {
+    error: Error,
+    broken: bool,
+}
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            broken: false,
+        }
+    }
+}
+impl From<io::Error> for Failed {
+    fn from(e: io::Error) -> Self {
+        Error::from(e).into()
+    }
+}
+fn broken(error: Error) -> Failed {
+    Failed {
+        error,
+        broken: true,
+    }
+}
+fn receive(
+    c: &Cli,
+    addr: &str,
+    what: &str,
+    expected: &str,
+    dest: &Path,
+) -> std::result::Result<(), Failed> {
     let mut response = Net { deadline: None }.get(addr, true, true)?;
     let total = response
         .headers()
@@ -343,11 +448,11 @@ fn download(c: &Cli, addr: &str, what: &str, expected: &str, dest: &Path) -> Res
     let mut file = fs::File::create_new(dest)?;
     loop {
         let n = input.read(&mut buf).map_err(|e| {
-            if e.kind() == io::ErrorKind::TimedOut {
+            broken(if e.kind() == io::ErrorKind::TimedOut {
                 error("timeout", format!("{addr}: no data for 30 seconds")).hint("try again")
             } else {
                 error("unavailable", format!("{addr}: the connection broke")).hint("try again")
-            }
+            })
         })?;
         if n == 0 {
             break;
@@ -367,7 +472,9 @@ fn download(c: &Cli, addr: &str, what: &str, expected: &str, dest: &Path) -> Res
         eprintln!()
     }
     if format!("{:x}", hash.finalize()) != expected {
-        return Err(error("checksum", format!("checksum mismatch for {what}")).hint("try again"));
+        return Err(broken(
+            error("checksum", format!("checksum mismatch for {what}")).hint("try again"),
+        ));
     }
     file.sync_all()?;
     files::mode(dest, 0o755)?;
@@ -1298,7 +1405,11 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
                 format!("hexud {label} is installed already")
             },
         )?;
-        if changed && p.managed_ui().is_some() {
+        // A server without a screen gets no advice to open a window.
+        let screen = cfg!(any(windows, target_os = "macos"))
+            || var("DISPLAY").is_some()
+            || var("WAYLAND_DISPLAY").is_some();
+        if changed && screen && p.managed_ui().is_some() {
             c.note("open the desktop client: hexu-ui")
         }
         if changed && !preserve {
@@ -1393,6 +1504,40 @@ mod tests {
         assert_eq!(select(&list, "a", "hexu", Channel::Stable), Some("hexu-v2.0.0"));
         assert_eq!(select(&list, "a", "hexu", Channel::Nightly), Some("hexu-v2.0.0-1"));
         assert_eq!(select(&list[..1], "a", "hexu", Channel::Nightly), Some("hexu-v2.0.0"));
+    }
+
+    #[test]
+    fn a_broken_or_damaged_download_is_tried_again() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}/file", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            // A transfer that ends early, a damaged one, then the whole file.
+            for reply in [&b"pro"[..], b"progrXm", b"program"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]).unwrap();
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\n")
+                    .unwrap();
+                stream.write_all(reply).unwrap();
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("file");
+        let sum = format!("{:x}", Sha256::digest(b"program"));
+        download(&Cli::default(), &addr, "file", &sum, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"program");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn downloads_from_this_computer_use_no_proxy() {
+        for addr in [
+            "http://127.0.0.1:9/a",
+            "http://localhost/a",
+            "http://[::1]:9/a",
+        ] {
+            assert!(proxy(addr).is_none(), "{addr}");
+        }
     }
 
     #[test]

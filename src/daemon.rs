@@ -596,6 +596,28 @@ pub fn apply(c: &Cli, p: &Paths, changed: bool) -> Result<bool> {
     change(c, p, &target, if restart { "restart" } else { "reload" })?;
     Ok(true)
 }
+/// Adds to `e`, a failed start, that another program has the port of `endpoint`.
+fn port_taken(e: Error, endpoint: &str) -> Error {
+    let Ok(address) = endpoint.parse::<std::net::SocketAddr>() else {
+        return e;
+    };
+    if !std::net::TcpListener::bind(address)
+        .is_err_and(|e| e.kind() == io::ErrorKind::AddrInUse)
+    {
+        return e;
+    }
+    let unit = service::status(|| None);
+    let hint = if unit["unit"] == "paseo.service" && unit["active"] == "active" {
+        "the old Paseo service holds it. Move it to hexu with: hexu migrate --apply, or stop it with: systemctl --user stop paseo.service".to_owned()
+    } else {
+        "often an older Paseo or TurboPaseo daemon. Quit that program and run hexu start again, or set another daemon.listen address in the config.json of the daemon home".to_owned()
+    };
+    error(
+        e.kind,
+        format!("{}; {address} is already used by another program", e.message),
+    )
+    .hint(hint)
+}
 pub fn run(c: &Cli, p: &Paths) -> Result {
     let _lock = p.lock()?;
     p.required()?;
@@ -623,7 +645,25 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
             c.command
         )));
     }
-    let (mut d, changed) = change(c, p, &target, &c.command)?;
+    let (mut d, changed) = change(c, p, &target, &c.command).map_err(|e| {
+        if c.command == "start"
+            && pid(&target).is_none()
+            && observe(p).is_ok_and(|now| pid(&now).is_none())
+        {
+            port_taken(e, &cfg.endpoint)
+        } else {
+            e
+        }
+    })?;
+    if c.command == "start"
+        && !changed
+        && (target.yes("desktopManaged")
+            || pid(&target)
+                .and_then(status::executable)
+                .is_some_and(|e| release_of(p, &e).is_none()))
+    {
+        c.note("this daemon belongs to another installation, so hexu did not start its own. See: hexu doctor, or preview moving it to hexu with: hexu migrate")
+    }
     let endpoint = d["listen"].as_str().unwrap_or(endpoint).to_owned();
     d["home"] = json!(p.home);
     d["endpoint"] = json!(endpoint);
@@ -634,4 +674,17 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
         text(&d)
     );
     c.emit(d, msg)
+}
+
+#[cfg(test)]
+#[test]
+fn a_failed_start_names_a_taken_port() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = held.local_addr().unwrap().to_string();
+    let e = port_taken(error("daemon", "it ended"), &endpoint);
+    assert!(e.message.contains("already used by another program"), "{}", e.message);
+    assert!(e.hint.is_some());
+    drop(held);
+    assert_eq!(port_taken(error("daemon", "it ended"), &endpoint).message, "it ended");
+    assert_eq!(port_taken(error("daemon", "it ended"), "/run/paseo.sock").message, "it ended");
 }
