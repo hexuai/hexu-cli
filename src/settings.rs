@@ -134,6 +134,9 @@ fn valid(k: &str, v: &str) -> bool {
                 && bytes(v) <= 9007199254740991
     };
     match k {
+        shadows::KEY => {
+            serde_json::from_str::<Json>(v).is_ok_and(|data| shadows::parse(&data).is_ok())
+        }
         "sandbox" => matches!(v, "none" | "auto" | "cgroup" | "ulimit" | "systemd"),
         "workspace-sandbox" => matches!(
             v,
@@ -204,6 +207,10 @@ pub fn saved() -> Result<Json> {
         let d = definition(k)
             .filter(|j| j["path"].is_null())
             .ok_or_else(|| bad(&format!("unknown setting {k}")))?;
+        if k == shadows::KEY {
+            shadows::parse(v).map_err(|e| bad(&e.message))?;
+            continue;
+        }
         if !v.as_str().is_some_and(|v| valid(k, v)) {
             return Err(bad(&format!("bad {k}. {k} is {}", d.s("description"))));
         }
@@ -219,6 +226,12 @@ fn row(def: &Json, saved: &Json, daemon: &DaemonConfig) -> Result<Json> {
     let k = def.s("name");
     let default = def.s("default");
     let description = def.s("description");
+    if k == shadows::KEY {
+        let value = saved
+            .get(k)
+            .map_or_else(|| default.to_owned(), Json::to_string);
+        return Ok(json!({"name":k,"value":value,"default":default,"description":description}));
+    }
     if let Some(path) = def["path"].as_str() {
         if let Some(e) = &daemon.issue {
             return Err(daemon_config_error(e));
@@ -341,15 +354,39 @@ pub fn config(c: &Cli, p: &Paths) -> Result {
         }
         diff
     } else {
-        let diff = data[k].as_str() != val.as_deref();
+        let next = if k == shadows::KEY {
+            serde_json::from_str(v).map_err(|e| usage(format!("invalid {k}: {e}")))?
+        } else {
+            json!(v)
+        };
+        let diff = if val.is_some() {
+            data[k] != next
+        } else {
+            data.get(k).is_some()
+        };
         if diff {
             if val.is_some() {
-                data[k] = json!(v)
+                data[k] = next;
+                #[cfg(target_os = "linux")]
+                if k == shadows::KEY || k.ends_with("-mount") {
+                    shadows::resolve_rules(&data, &p.home, k == shadows::KEY)?;
+                }
+                #[cfg(not(target_os = "linux"))]
+                if k == shadows::KEY {
+                    return Err(error(
+                        "unsupported",
+                        "directory shadows require Linux and Bubblewrap",
+                    ));
+                }
             } else {
                 data.as_object_mut().unwrap().shift_remove(k);
             }
             files::save(&path(), &data)?;
-            c.note(if k.ends_with("-mount"){"hexu stop closes agents and terminals. Run hexu stop followed by hexu start to apply mounts to all workers"}else{"a running daemon keeps its limits until: hexu restart"})
+            c.note(if k == shadows::KEY || k.ends_with("-mount") {
+                "hexu stop closes agents and terminals. Run hexu stop followed by hexu start to apply mounts to all workers"
+            } else {
+                "a running daemon keeps its limits until: hexu restart"
+            })
         }
         diff
     };
@@ -362,7 +399,7 @@ mod tests {
     use super::*;
     #[test]
     fn validation() {
-        assert_eq!(SETTINGS.len(), 17);
+        assert_eq!(SETTINGS.len(), 18);
         for def in SETTINGS.iter() {
             assert!(valid(def.s("name"), def.s("default")))
         }

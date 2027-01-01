@@ -50,6 +50,11 @@
     "description": "the daemon's ~/.npm on Linux: tmpfs, an absolute path to a writable directory, or none"
   },
   {
+    "name": "directory-shadows",
+    "default": "[]",
+    "description": "Linux directory shadows as a JSON array. Each target (e.g. ~/.agents/skills) gets empty tmpfs unless source is set. Optional readOnly, enabled and workspaceId"
+  },
+  {
     "name": "ugit",
     "default": "auto",
     "description": "run experimental ugit instead of git: true, false, or auto to use the daemon default (Git)",

@@ -9,6 +9,7 @@ mod migrate;
 mod plugins;
 mod service;
 mod settings;
+mod shadows;
 #[path = "skills/catalog.rs"]
 mod skill_catalog;
 mod skills;
