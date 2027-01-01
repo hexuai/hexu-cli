@@ -706,11 +706,11 @@ mod tests {
 
         // A folder in place of the link was a home of its own.
         fs::create_dir_all(&layout.legacy).unwrap();
-        write_all(&layout.upstream, "of paseo");
+        write_all(&layout.upstream, "of upstream");
         assert!(layout.link().unwrap());
         write_all(&layout.home, "of hexu");
         assert_all(&layout.legacy, "of hexu");
-        assert_all(&layout.upstream, "of paseo");
+        assert_all(&layout.upstream, "of upstream");
         assert!(layout.split());
         assert_eq!(layout.rebase(&layout.upstream), layout.upstream);
         fs::remove_dir_all(user).unwrap();
@@ -743,7 +743,7 @@ mod tests {
         fs::remove_dir_all(&layout.upstream).unwrap();
         assert!(layout.link().unwrap());
         fs::remove_dir_all(&layout.home).unwrap();
-        assert!(layout.link().unwrap(), "only the link of Paseo is left");
+        assert!(layout.link().unwrap(), "only the upstream link is left");
         take_turns(&layout);
         fs::remove_dir_all(user).unwrap();
     }

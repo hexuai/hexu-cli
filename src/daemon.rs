@@ -239,7 +239,7 @@ fn release_of_accepts_a_normal_windows_process_path() {
         prefix: root.into(),
         opt: root.join("opt").join("hexu"),
         bin: root.join("bin"),
-        home: root.join("Paseo Home"),
+        home: root.join("Server Home"),
     };
     let release = paths.opt.join("release with spaces");
     fs::create_dir_all(&release).unwrap();

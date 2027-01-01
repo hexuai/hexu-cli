@@ -1236,7 +1236,7 @@
         {
           "name": "--install-service",
           "type": "boolean",
-          "description": "create and enable hexu.service in the user systemd directory when no Paseo user service exists (Linux)"
+          "description": "create and enable hexu.service in the user systemd directory when no hexu or upstream Paseo user service exists (Linux)"
         },
         {
           "name": "--move-home",
