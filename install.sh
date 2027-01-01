@@ -381,13 +381,14 @@ install_newer_linux_ui() {
   if [ -z "$ui_tag" ]; then
     return 0
   fi
-  current_dir="$PREFIX/opt/hexu/current"
-  if [ ! -d "$current_dir" ]; then
-    return 0
+  ui_dir="$PREFIX/opt/hexu/current"
+  if [ ! -d "$ui_dir" ]; then
+    [ -n "$daemon_missing" ] || return 0
+    ui_dir="$PREFIX/opt/hexu/hexu-ui"
   fi
   installed_ui_tag=""
-  if [ -f "$current_dir/.hexu-ui-tag" ]; then
-    installed_ui_tag="$(tr -d '\r\n' < "$current_dir/.hexu-ui-tag")"
+  if [ -f "$ui_dir/.hexu-ui-tag" ]; then
+    installed_ui_tag="$(tr -d '\r\n' < "$ui_dir/.hexu-ui-tag")"
   fi
   if [ "$installed_ui_tag" = "$ui_tag" ]; then
     return 0
@@ -403,27 +404,28 @@ install_newer_linux_ui() {
   if ! "$tmp_dir/$ui_asset" --version </dev/null >/dev/null 2>&1; then
     return 0
   fi
-  staged_ui="$current_dir/.hexu-ui.$$.new"
-  cp "$tmp_dir/$ui_asset" "$staged_ui" && chmod 755 "$staged_ui" && mv -f "$staged_ui" "$current_dir/hexu-ui" || {
+  mkdir -p "$ui_dir"
+  staged_ui="$ui_dir/.hexu-ui.$$.new"
+  cp "$tmp_dir/$ui_asset" "$staged_ui" && chmod 755 "$staged_ui" && mv -f "$staged_ui" "$ui_dir/hexu-ui" || {
     rm -f "$staged_ui"
     return 0
   }
-  printf '%s\n' "$ui_tag" > "$current_dir/.hexu-ui-tag"
+  printf '%s\n' "$ui_tag" > "$ui_dir/.hexu-ui-tag"
   if [ ! -e "$BIN_DIR/hexu-ui" ] || [ -L "$BIN_DIR/hexu-ui" ]; then
-    ln -sf "$current_dir/hexu-ui" "$BIN_DIR/hexu-ui"
+    ln -sf "$ui_dir/hexu-ui" "$BIN_DIR/hexu-ui"
   fi
-  "$current_dir/hexu-ui" desktop-files "$current_dir" "$current_dir/hexu-ui" "$PREFIX/share" </dev/null >/dev/null 2>&1 || true
+  "$ui_dir/hexu-ui" desktop-files "$ui_dir" "$ui_dir/hexu-ui" "$PREFIX/share" </dev/null >/dev/null 2>&1 || true
   printf 'Installed hexu-ui %s\n' "$ui_tag"
 }
 
 # On macOS a server build can arrive later than Linux/Windows. Prefer hexu-server-<host>,
 # with graceful fallback to legacy hexud-<host> if an older release only published hexud-.
-server_latest="$(latest_tag_for "$SERVER_REPO")"
 server_asset="hexu-server-$host"
 legacy_server_asset="hexud-$host"
 daemon_tag=""
 daemon_asset=""
 if [ "$os" = Darwin ]; then
+  server_latest="$(latest_tag_for "$SERVER_REPO")"
   primary_daemon_tag="$(component_release_with "$SERVER_REPO" "$server_latest" "$server_asset" "server")"
   if [ -n "$primary_daemon_tag" ] && [ "$primary_daemon_tag" = "$server_latest" ]; then
     daemon_tag="$primary_daemon_tag"
@@ -447,7 +449,27 @@ if [ "$os" = Darwin ]; then
     fi
   fi
 fi
-if [ -n "$daemon_tag" ] && [ "$daemon_tag" != "$server_latest" ]; then
+daemon_missing=""
+if [ "$host" = "linux-x64" ]; then
+  if HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install </dev/null 2>"$tmp_dir/daemon-install.err"; then
+    cat "$tmp_dir/daemon-install.err" >&2
+  else
+    status=$?
+    # Match only missing-release errors. Preserve other install failures.
+    case "$(tail -n 1 "$tmp_dir/daemon-install.err")" in
+      "hexu: no release found for $host" | \
+      "hexu: $github_base/$SERVER_REPO/releases/latest does not exist" | \
+      "hexu: $github_base/$SERVER_REPO/releases/download/"*"/$legacy_server_asset.sha256 does not exist")
+        daemon_missing=1
+        printf 'Warning: hexu-server is not published for %s yet. Run `hexu install` once it is available.\n' "$host" >&2
+        ;;
+      *)
+        cat "$tmp_dir/daemon-install.err" >&2
+        exit "$status"
+        ;;
+    esac
+  fi
+elif [ -n "$daemon_tag" ] && [ "$daemon_tag" != "$server_latest" ]; then
   fetch "$SERVER_REPO" "$daemon_tag" "$daemon_asset"
   HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install "$tmp_dir/$daemon_asset" </dev/null
 else
@@ -456,6 +478,9 @@ fi
 
 if [ "$host" = "linux-x64" ]; then
   install_newer_linux_ui
+  if [ -n "$daemon_missing" ]; then
+    HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" skills install --all </dev/null
+  fi
 fi
 
 case ":${PATH:-}:" in

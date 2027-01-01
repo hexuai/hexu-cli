@@ -146,6 +146,7 @@ function reset(enableApi = false): void {
 type InstallFixture = {
   existing?: "home" | "system" | "none";
   writableSystemApps?: boolean;
+  linux?: boolean;
 };
 
 /** Runs the script in a new isolated home and system Applications directory. */
@@ -174,9 +175,11 @@ async function install(opts: InstallFixture = {}) {
     ...process.env,
     HOME: home,
     HEXU_PREFIX: join(home, "prefix"),
+    HEXU_HOME: join(home, ".hexu"),
+    PASEO_HOME: join(home, ".paseo"),
     HEXU_SYSTEM_APPLICATIONS: systemApps,
     HEXU_GITHUB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    PATH: `${IS_MAC ? "" : `${join(root, "bin")}:`}${process.env.PATH}`,
+    PATH: `${opts.linux ? `${join(root, "linux-bin")}:` : IS_MAC ? "" : `${join(root, "bin")}:`}${process.env.PATH}`,
   };
   // From standard input, as `curl | sh` does. A child that reads it would eat the script.
   const child = spawn("sh", [], { env, stdio: ["pipe", "pipe", "pipe"] });
@@ -193,6 +196,7 @@ async function install(opts: InstallFixture = {}) {
     status,
     output,
     app,
+    prefix: env.HEXU_PREFIX,
     version: runVersion(app),
     calls: text(join(home, "prefix", "calls")),
     record: text(join(home, "prefix", "opt", "hexu", "hexu-ui-macos.json")),
@@ -204,6 +208,9 @@ async function install(opts: InstallFixture = {}) {
 before(async () => {
   const bin = join(root, "bin");
   mkdirSync(bin);
+  const linuxBin = join(root, "linux-bin");
+  mkdirSync(linuxBin);
+  program(join(linuxBin, "uname"), 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
   program(join(bin, "uname"), 'case "$1" in -s) echo Darwin ;; *) echo arm64 ;; esac');
   // attach: the mount point and the image are the last two arguments.
   program(join(bin, "hdiutil"), 'cat; [ "$1" = attach ] || exit 0\nwhile [ $# -gt 2 ]; do shift; done\ntar -xf "$2" -C "$1"');
@@ -373,11 +380,6 @@ test("falls back cleanly to /releases/latest when the releases API is unavailabl
 test("installs newer decoupled hexu-ui-v* binary on Linux x64 from maci0/hexu-ui", async () => {
   if (IS_MAC) return;
   reset(true);
-  const home = mkdtempSync(join(root, "linux-home-"));
-  const linuxBin = join(root, "linux-bin");
-  mkdirSync(linuxBin, { recursive: true });
-  program(join(linuxBin, "uname"), 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
-
   const linuxHexu = `#!/bin/sh
 mkdir -p "$HEXU_PREFIX/opt/hexu/paseo-0.23.0/bin" "$HEXU_PREFIX/bin"
 ln -sfn paseo-0.23.0 "$HEXU_PREFIX/opt/hexu/current"
@@ -397,28 +399,59 @@ echo "hexu-ui-1.0.1"
   releaseIn(UI_REPO, "hexu-ui-v1.0.0", { "hexu-ui-linux-x64": "#!/bin/sh\necho 1.0.0\n" }, { makeLatest: false });
   releaseIn(UI_REPO, "hexu-ui-v1.0.1", { "hexu-ui-linux-x64": linuxUiNew }, { makeLatest: false });
 
-  const env = {
-    ...process.env,
-    HOME: home,
-    HEXU_PREFIX: join(home, "prefix"),
-    HEXU_GITHUB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    PATH: `${linuxBin}:${process.env.PATH}`,
-  };
-  const child = spawn("sh", [], { env, stdio: ["pipe", "pipe", "pipe"] });
-  child.stdin.end(readFileSync(SCRIPT));
-  let output = "";
-  for (const stream of [child.stdout, child.stderr]) stream.on("data", (data) => (output += data));
-  const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
-  assert.equal(status, 0, output);
-  assert.equal(readFileSync(join(home, "prefix", "calls"), "utf8"), "hexu-v1.1.7 install\n");
+  const done = await install({ linux: true, existing: "none" });
+  assert.equal(done.status, 0, done.output);
+  assert.equal(done.calls, "hexu-v1.1.7 install\n");
   assert.equal(
-    readFileSync(join(home, "prefix", "opt", "hexu", "current", ".hexu-ui-tag"), "utf8").trim(),
+    readFileSync(join(done.prefix, "opt", "hexu", "current", ".hexu-ui-tag"), "utf8").trim(),
     "hexu-ui-v1.0.1",
   );
   assert.equal(
-    execFileSync(join(home, "prefix", "bin", "hexu-ui"), ["--version"], { encoding: "utf8" }).trim(),
+    execFileSync(join(done.prefix, "bin", "hexu-ui"), ["--version"], { encoding: "utf8" }).trim(),
     "hexu-ui 1.0.1",
   );
+});
+
+test("installs the Linux CLI, UI and skills when no daemon release is published", async () => {
+  reset(true);
+  releaseIn(CLI_REPO, "hexu-v1.1.7", {
+    "hexu-linux-x64": `#!/bin/sh
+case "$*" in
+  install) echo "hexu: no release found for linux-x64" >&2; exit 1 ;;
+  "skills install --all") echo "skills install --all" > "$HEXU_PREFIX/calls" ;;
+  *) exit 1 ;;
+esac
+`,
+  });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.1", { "hexu-ui-linux-x64": "#!/bin/sh\necho hexu-ui 1.0.1\n" });
+
+  const done = await install({ linux: true, existing: "none" });
+  assert.equal(done.status, 0, done.output);
+  assert.match(done.output, /hexu-server is not published for linux-x64 yet.*hexu install/);
+  assert.deepEqual(done.commands, ["hexu", "hexu-ui"]);
+  assert.equal(done.calls, "skills install --all\n");
+  assert.equal(
+    execFileSync(join(done.prefix, "bin", "hexu-ui"), ["--version"], { encoding: "utf8" }).trim(),
+    "hexu-ui 1.0.1",
+  );
+  assert.equal(
+    readFileSync(join(done.prefix, "opt", "hexu", "hexu-ui", ".hexu-ui-tag"), "utf8").trim(),
+    "hexu-ui-v1.0.1",
+  );
+  assert.equal(existsSync(join(done.prefix, "opt", "hexu", "current")), false);
+});
+
+test("Linux installer preserves other daemon install failures", async () => {
+  reset(true);
+  releaseIn(CLI_REPO, "hexu-v1.1.7", {
+    "hexu-linux-x64": "#!/bin/sh\necho 'hexu: invalid checksum for hexu-server-linux-x64' >&2\nexit 7\n",
+  });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.1", { "hexu-ui-linux-x64": "#!/bin/sh\necho hexu-ui 1.0.1\n" });
+
+  const done = await install({ linux: true, existing: "none" });
+  assert.equal(done.status, 7, done.output);
+  assert.match(done.output, /invalid checksum/);
+  assert.deepEqual(done.commands, ["hexu"]);
 });
 
 test("macOS install.sh leaves existing Paseo.app and LaunchAgents untouched", async () => {
@@ -524,6 +557,25 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
   releaseIn(SERVER_REPO, "hexu-server-v0.23.2-1", { [`hexu-server-${realHost}`]: makeMockServer("v1") });
   if (realHost === "linux-x64") releaseIn(UI_REPO, "hexu-ui-v1.1.14", { "hexu-ui-linux-x64": mockLinuxUi });
   if (IS_MAC) releaseIn(UI_REPO, "hexu-ui-v1.1.14", { [DMG]: image("v1") });
+
+  // Linux can install the CLI, UI and embedded skills without a matching daemon asset.
+  if (realHost === "linux-x64") {
+    const missingDaemonTag = latestByRepo.get(SERVER_REPO)!;
+    latestByRepo.delete(SERVER_REPO);
+    for (const missing of ["no release", "other platforms only"]) {
+      if (missing === "other platforms only") {
+        releaseIn(SERVER_REPO, "hexu-server-v0.23.3", { "hexu-server-windows-x64.exe": "other host" });
+      }
+      const partialHome = mkdtempSync(join(root, "real-partial-"));
+      const partial = await runRealInstallSh(partialHome);
+      assert.equal(partial.status, 0, partial.output);
+      assert.match(partial.output, /hexu-server is not published for linux-x64 yet.*hexu install/);
+      assert.deepEqual(readdirSync(join(partial.prefix, "bin")), ["hexu", "hexu-ui"]);
+      assert.equal(existsSync(join(partial.prefix, "share", "applications", "hexu.desktop")), true);
+      assert.equal(existsSync(join(partialHome, ".agents", "skills", "hexu", "SKILL.md")), true);
+    }
+    latestByRepo.set(SERVER_REPO, missingDaemonTag);
+  }
 
   // 1. Existing regular Paseo installation: every existing file stays byte-for-byte untouched.
   const existingHome = mkdtempSync(join(root, "real-existing-"));
