@@ -377,17 +377,27 @@ fetch() {
   return 1
 }
 
+installed_mac_app_tag() {
+  [ -x "$1/Contents/MacOS/hexu-ui" ] || return 1
+  bundle_version="$(plutil -extract CFBundleShortVersionString raw -o - "$1/Contents/Info.plist" 2>/dev/null)" || return 1
+  printf '%s\n' "$bundle_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || return 1
+  bundle_tag="hexu-ui-v$bundle_version"
+
+  # A receipt can supply the release revision when it describes this bundle.
+  if [ -f "$2" ] && [ "$(plutil -extract path raw -o - "$2" 2>/dev/null)" = "$1" ]; then
+    receipt_tag="$(plutil -extract tag raw -o - "$2" 2>/dev/null || true)"
+    case "$receipt_tag" in
+      "$bundle_tag"-[1-9]*)
+        revision="${receipt_tag#"$bundle_tag"-}"
+        case "$revision" in *[!0-9]*) ;; *) bundle_tag="$receipt_tag" ;; esac
+        ;;
+    esac
+  fi
+  printf '%s\n' "$bundle_tag"
+}
+
 # Installs hexu.app into /Applications (or ~/Applications if not writable).
 install_app() {
-  image=hexu-ui-macos.dmg
-  app_tag="$(package_release_with "$image")" || return 1
-  if [ -z "$app_tag" ]; then
-    printf 'No release has hexu-ui for macOS yet. Run this script again later.\n' >&2
-    return 1
-  fi
-  app_source="$(package_source "$app_tag" "$image")" || return 1
-  fetch "${app_source% *}" "${app_source#* }" "$image" || return 1
-
   system_apps="${HEXU_SYSTEM_APPLICATIONS:-/Applications}"
   if [ -d "$HOME/Applications/hexu.app" ]; then
     folder="$HOME/Applications"
@@ -399,8 +409,6 @@ install_app() {
     folder="$HOME/Applications"
   fi
   app="$folder/hexu.app"
-  app_target="$app"
-  mkdir -p "$folder" "$tmp_dir/disk" || return 1
   if [ ! -e "$app" ]; then
     for leftover in "$folder"/.hexu.app.old.*; do
       if [ -d "$leftover" ]; then
@@ -409,6 +417,24 @@ install_app() {
       fi
     done
   fi
+
+  image=hexu-ui-macos.dmg
+  record="$PREFIX/opt/hexu/hexu-ui-macos.json"
+  app_tag="$(package_release_with "$image")" || return 1
+  installed_app_tag="$(installed_mac_app_tag "$app" "$record" || true)"
+  if [ -n "$installed_app_tag" ] && { [ -z "$app_tag" ] || tag_is_newer "$installed_app_tag" "$app_tag"; }; then
+    printf 'Keeping installed desktop app %s in %s.\n' "$installed_app_tag" "$app"
+    return 0
+  fi
+  if [ -z "$app_tag" ]; then
+    printf 'No release has hexu-ui for macOS yet. Run this script again later.\n' >&2
+    return 1
+  fi
+  app_source="$(package_source "$app_tag" "$image")" || return 1
+  fetch "${app_source% *}" "${app_source#* }" "$image" || return 1
+
+  app_target="$app"
+  mkdir -p "$folder" "$tmp_dir/disk" || return 1
   new_app="$folder/.hexu.app.$$"
   disk="$tmp_dir/disk"
   if ! hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$disk" "$tmp_dir/$image" </dev/null; then
@@ -443,7 +469,6 @@ install_app() {
   app_target=""
 
   # Tells hexu which release the app is from.
-  record="$PREFIX/opt/hexu/hexu-ui-macos.json"
   record_tmp="$record.$$.tmp"
   path="$(printf '%s' "$app" | sed 's/[\\"]/\\&/g')"
   read -r sum _ <"$tmp_dir/$image.sha256"
@@ -658,7 +683,12 @@ fi
 if [ -n "$app_missing" ]; then
   installed="command and the daemon are"
   [ -z "$daemon_missing" ] || installed="command is"
-  printf '\nThe hexu %s installed, but hexu.app is not\n' "$installed" >&2
+  printf '\nThe hexu %s installed.\n' "$installed" >&2
+  if [ -x "$app/Contents/MacOS/hexu-ui" ]; then
+    printf 'Desktop setup did not finish. You can open the app at %s.\n' "$app" >&2
+  else
+    printf 'hexu.app could not be installed.\n' >&2
+  fi
   exit 1
 fi
 
