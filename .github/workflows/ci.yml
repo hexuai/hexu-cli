@@ -74,7 +74,25 @@ jobs:
           cargo build --locked --bin hexu
           target_dir="${CARGO_TARGET_DIR:-target}"
           python3 scripts/hexu-check.py "$target_dir/debug/hexu"
-          node --test scripts/install.test.ts
+          printf 'HEXU_BINARY=%s\n' "$(realpath "$target_dir/debug/hexu")" >> "$GITHUB_ENV"
+      - name: Build the daemon for the onboarding lifecycle test
+        if: matrix.host == 'linux-x64'
+        working-directory: .deps/hexu-paseo
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          ONNXRUNTIME_NODE_INSTALL: skip
+        run: |
+          node scripts/npm-retry.mjs ci --include-workspace-root \
+            --workspace=@getpaseo/protocol --workspace=@getpaseo/relay \
+            --workspace=@getpaseo/highlight --workspace=@getpaseo/plugin \
+            --workspace=@getpaseo/client --workspace=@getpaseo/builtin-plugins \
+            --workspace=@getpaseo/server --workspace=@getpaseo/cli
+          npm run build:server
+      - name: Test installer and headless daemon lifecycle
+        if: matrix.host == 'linux-x64'
+        env:
+          HEXU_E2E_BACKEND: ${{ github.workspace }}/.deps/hexu-paseo/packages/cli/bin/paseo
+        run: node --test scripts/install.test.ts
       - name: Cross-check Windows x64
         if: matrix.host == 'windows-x64'
         env:

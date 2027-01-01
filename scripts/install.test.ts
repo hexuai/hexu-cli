@@ -21,6 +21,7 @@ const DMG = "hexu-ui-macos.dmg";
 const CLI_REPO = "/maci0/hexu-cli";
 const UI_REPO = "/maci0/hexu-ui";
 const SERVER_REPO = "/maci0/hexu-server";
+const realBackend = process.env.HEXU_E2E_BACKEND;
 
 type ApiRelease = { tag_name: string; draft?: boolean; prerelease?: boolean; assets: Array<{ name: string }> };
 
@@ -221,6 +222,117 @@ before(async () => {
 after(() => {
   server.close();
   rmSync(root, { recursive: true, force: true });
+});
+
+test("headless install, update, rollback and status with a real daemon", {
+  skip: !realBackend,
+  timeout: 120_000,
+}, async () => {
+  assert.ok(realBackend && existsSync(realBackend));
+  const binary = process.env.HEXU_BINARY;
+  assert.ok(binary && existsSync(binary));
+  const home = mkdtempSync(join(root, "headless-"));
+  const prefix = join(home, "prefix");
+  const paseo = join(home, "daemon");
+  const tools = join(home, "bin");
+  mkdirSync(tools);
+  mkdirSync(paseo);
+  const config = join(paseo, "config.json");
+  writeFileSync(config, '{"daemon":{"listen":"127.0.0.1:0","relay":{"enabled":false}}}\n');
+  program(join(tools, "systemctl"), 'printf "%s\\n" "$*" >> "$HOME/systemctl.calls"; exit 1');
+  const env = {
+    PATH: `${tools}:${process.env.PATH}`,
+    HOME: home,
+    HEXU_HOME: join(home, "hexu"),
+    HEXU_PREFIX: prefix,
+    HEXU_GITHUB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    HEXU_E2E_BACKEND: realBackend,
+    HEXU_E2E_NODE: process.execPath,
+    PASEO_HOME: paseo,
+    PASEO_LISTEN: "127.0.0.1:0",
+    PASEO_RELAY_ENABLED: "0",
+    PASEO_LAN_DISCOVERY: "0",
+    PASEO_DICTATION_ENABLED: "0",
+    PASEO_VOICE_MODE_ENABLED: "0",
+    XDG_CONFIG_HOME: join(home, "config"),
+    XDG_DATA_HOME: join(home, "data"),
+    XDG_STATE_HOME: join(home, "state"),
+    XDG_CACHE_HOME: join(home, "cache"),
+    XDG_RUNTIME_DIR: join(home, "run"),
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent",
+  };
+  const run = async (...args: string[]) => {
+    const child = spawn(binary, ["--json", ...args], {
+      cwd: home, env, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000,
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    assert.equal(code, 0, `hexu ${args.join(" ")}\n${stdout}${stderr}`);
+    return JSON.parse(stdout);
+  };
+  const bundle = (version: string) => `#!/bin/sh
+set -eu
+case "$1" in --unpack=*) ;; *) exit 1 ;; esac
+mkdir "\${1#--unpack=}" && cd "\${1#--unpack=}"
+cat > hexud <<'EOF'
+#!/bin/sh
+exec "$HEXU_E2E_NODE" "$HEXU_E2E_BACKEND" "$@"
+EOF
+chmod 755 hexud
+printf '%s\n' '${JSON.stringify({ version })}' > package.json
+`;
+  const checkRunning = async (tag: string) => {
+    const running = await run("status");
+    assert.equal(running.tag, tag);
+    assert.equal(running.daemon.status, "healthy");
+    assert.ok(running.daemon.pid > 0);
+    assert.ok(running.daemon.worker_pid > 0);
+    const endpoint = /^127\.0\.0\.1:(\d+)$/.exec(running.daemon.listen);
+    assert.ok(endpoint && Number(endpoint[1]) > 1024 && Number(endpoint[1]) !== 6767);
+    const health = await fetch(`http://${running.daemon.listen}/api/health`, {
+      signal: AbortSignal.timeout(5_000),
+    });
+    assert.equal(health.status, 200);
+    assert.equal((await health.json()).status, "ok");
+  };
+
+  const oldTag = "hexu-server-v90.0.1";
+  const newTag = "hexu-server-v90.0.2";
+  reset(true);
+  releaseIn(SERVER_REPO, oldTag, { "hexu-server-linux-x64": bundle("90.0.1") });
+  try {
+    await run("install");
+    assert.equal((await run("status")).daemon.status, "stopped");
+    const savedConfig = readFileSync(config);
+    assert.equal((await run("migrate", "--fix", "--dry-run")).changed, false);
+    assert.deepEqual(readFileSync(config), savedConfig);
+    await run("config", "set", "sandbox", "none");
+    await run("start");
+    await checkRunning(oldTag);
+    await run("stop");
+
+    releaseIn(SERVER_REPO, newTag, { "hexu-server-linux-x64": bundle("90.0.2") });
+    await run("update", "--only-daemon");
+    assert.equal((await run("status")).tag, newTag);
+    await run("rollback");
+    await run("start");
+    await checkRunning(oldTag);
+    await run("stop");
+    assert.equal((await run("status")).daemon.status, "stopped");
+    assert.equal(existsSync(join(home, "config", "systemd", "user", "hexu.service")), false);
+    const serviceCalls = join(home, "systemctl.calls");
+    if (existsSync(serviceCalls)) {
+      assert.doesNotMatch(readFileSync(serviceCalls, "utf8"), /\b(enable|start|restart|stop)\b/);
+    }
+  } finally {
+    await run("stop").catch(() => {});
+  }
 });
 
 test("installs hexu, hexu-server and hexu.app from split repositories", async () => {
