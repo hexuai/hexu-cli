@@ -14,7 +14,7 @@ enum Fix {
     Permissions,
     Plugins,
     AdoptPlugins,
-    Copy(PathBuf),
+    CopySettings(Vec<u8>),
     MoveHome(Layout),
     #[cfg(unix)]
     Write(String),
@@ -221,7 +221,7 @@ impl Action {
                     }
                     Ok(layout.relocate()?)
                 }
-                Fix::Copy(from) => private(path, fs::read(from)?),
+                Fix::CopySettings(bytes) => private(path, bytes),
                 Fix::Plugins => {
                     let result =
                         plugins::sync(p, &p.tag().or_else(|| p.current()).unwrap_or_default())?;
