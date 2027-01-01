@@ -1,15 +1,13 @@
 # Architecture
 
-`hexu-cli` owns the user-facing command line, Windows installer, update lifecycle, skill distribution, and SSH host bootstrapping for Hexu.
+`hexu-cli` owns the command line, update lifecycle, skill distribution, and SSH host setup for Hexu.
 
-## Crate split
+## Build ownership
 
-The repository keeps the portable CLI and the Windows GUI installer in separate Rust crates.
-
-| Crate | Manifest | Release assets |
-| --- | --- | --- |
-| `hexu` | [Cargo.toml](../Cargo.toml) | `hexu-linux-x64`, `hexu-windows-x64.exe`, `hexu-darwin-{arm64,x64}` |
-| `hexu-installer` | [installer/Cargo.toml](../installer/Cargo.toml) | Builds `hexu-installer.exe`, published as `hexu-installer-windows-x64.exe` |
+The portable CLI builds from [Cargo.toml](../Cargo.toml). The
+[Windows installer crate](https://github.com/hexuai/hexu/tree/main/installer)
+lives in the main Hexu repository and publishes as
+`hexu-installer-windows-x64.exe`.
 
 ## Component releases
 
@@ -17,12 +15,13 @@ The installer and updater resolve each component from its own repository and tag
 
 | Release repository | Tag series | Delivers |
 | --- | --- | --- |
-| [hexuai/hexu-cli](https://github.com/hexuai/hexu-cli/releases) | `hexu-v*` | CLI and Windows installer |
+| [hexuai/hexu-cli](https://github.com/hexuai/hexu-cli/releases) | `hexu-v*` | CLI |
+| [hexuai/hexu](https://github.com/hexuai/hexu/releases) | `hexu-installer-v*` | Windows installer |
 | [hexuai/hexu-ui](https://github.com/hexuai/hexu-ui/releases) | `hexu-ui-v*` | UI programs. Releases up to 1.1.17 also have the desktop packages |
 | [hexuai/hexu](https://github.com/hexuai/hexu/releases) | `hexu-packages-v*` | Desktop packages of the `hexu-ui-v*` release with the same version: AppImage, Flatpak and macOS disk image |
 | [hexuai/hexu-server](https://github.com/hexuai/hexu-server/releases) | `hexu-server-v*` | Self-extracting bundle with the gateway, sibling backend binaries, and bundled plugins |
 
-`hexu-server-v1.0.0` is the gateway release tag. The bundled `hexu-paseo` backend comes from the fork's `0.23.2-tp` line and has its own version. `hexu update --check` shows available component updates.
+The gateway and its bundled `hexu-paseo` backend have separate versions. Run `hexu update --check` to see available component updates.
 
 The updater and `install.sh` take the AppImage and the macOS app from the newest version in either of the two repositories, and from `hexuai/hexu` if both have it. They record and report it as `hexu-ui-v*`, which is the name that hexu-ui compares after an update.
 

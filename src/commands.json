@@ -2,7 +2,7 @@
   "clispec": "0.2",
   "name": "hexu",
   "version": "",
-  "description": "Installs and runs hexu-server, hexu's background service. It is experimental.",
+  "description": "Install, update, and manage Hexu and its background service.",
   "output": {
     "tty": "text",
     "piped": "json"
@@ -160,7 +160,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -317,7 +317,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -361,7 +361,7 @@
       "examples": [
         "hexu pair",
         "hexu pair --relay",
-        "hexu pair --host localhost:6779 --json"
+        "hexu pair --host 127.0.0.1:6767 --json"
       ]
     },
     {
@@ -373,7 +373,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -909,7 +909,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -1131,7 +1131,7 @@
     },
     {
       "name": "service",
-      "description": "Inspect or manage the hexu-server user service. Status is the default action. On Linux, install --force backs up and replaces a local unit without drop-ins. Installation enables the replacement for future starts. Use hexu migrate --apply to migrate an existing service in place.",
+      "description": "Inspect or manage the hexu-server user service. Status is the default action. On Linux, install --force backs up and replaces a local unit without drop-ins. Installation enables the replacement for future starts. Use hexu migrate --fix to migrate an existing service in place.",
       "effects": "idempotent",
       "mutating": true,
       "args": [
@@ -1155,7 +1155,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--force",
@@ -1240,7 +1240,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--fix",
@@ -1568,7 +1568,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--lines",
@@ -1812,7 +1812,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -1966,7 +1966,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2013,7 +2013,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2074,7 +2074,7 @@
       "aliases": [
         "plugins reload"
       ],
-      "description": "Reload a plugin on the running daemon.",
+      "description": "Reload one enabled plugin on the running daemon. This can interrupt work handled by that plugin.",
       "effects": "non_idempotent",
       "mutating": true,
       "args": [
@@ -2092,7 +2092,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2135,7 +2135,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2178,7 +2178,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2221,7 +2221,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2278,7 +2278,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2324,7 +2324,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2640,7 +2640,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -2760,7 +2760,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--force",
@@ -2883,7 +2883,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--force",
@@ -3021,7 +3021,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--force",
@@ -3181,7 +3181,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -3363,7 +3363,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -3466,7 +3466,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -3556,12 +3556,12 @@
           "name": "value",
           "type": "string",
           "required": true,
-          "description": "see hexu config for the values"
+          "description": "see hexu config list for current values and setting descriptions"
         },
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -3663,7 +3663,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         }
       ],
       "errors": [
@@ -3738,7 +3738,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -3828,7 +3828,7 @@
     },
     {
       "name": "term run",
-      "description": "Run a command in a new daemon-managed terminal. Persists label and exit-code metadata for hexu term list and hexu term wait. Omit the command to start an interactive shell.",
+      "description": "Run a command in a new daemon-managed terminal. For a local daemon, saves label and exit-code metadata for hexu term list and hexu term wait. Omit the command to start an interactive shell.",
       "effects": "non_idempotent",
       "mutating": true,
       "args": [
@@ -3845,7 +3845,7 @@
         {
           "name": "--cwd",
           "type": "path",
-          "description": "working directory for the terminal command"
+          "description": "working directory on the daemon host (default: .; use an absolute path for remote hosts)"
         },
         {
           "name": "--workspace",
@@ -3855,7 +3855,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -3918,7 +3918,7 @@
     },
     {
       "name": "term wait",
-      "description": "Wait for a terminal command to finish and exit with its exit code. Fails if none was recorded: killed, or not started by hexu term run on this host.",
+      "description": "Wait for a terminal command to finish and exit with its exit code. Uses the daemon's live exit event or a saved exit code. Fails when the exit code is unknown.",
       "effects": "read_only",
       "mutating": false,
       "args": [
@@ -3936,7 +3936,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -4006,7 +4006,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -4082,7 +4082,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -4137,7 +4137,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -4191,7 +4191,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -4311,12 +4311,12 @@
         {
           "name": "--cwd",
           "type": "path",
-          "description": "new agent directory (defaults to the current directory)"
+          "description": "directory on the daemon host for a new agent (required for a remote daemon; local default: current directory)"
         },
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",
@@ -4351,6 +4351,7 @@
       ],
       "examples": [
         "hexu headless --provider PROVIDER < prompt.txt",
+        "hexu headless --host HOST --cwd /path/on/host --provider PROVIDER < prompt.txt",
         "hexu headless --resume AGENT_ID < follow-up.txt"
       ]
     },
@@ -4378,7 +4379,7 @@
         {
           "name": "--home",
           "type": "path",
-          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+          "description": "daemon home (defaults to the path shown in hexu --help)"
         },
         {
           "name": "--host",

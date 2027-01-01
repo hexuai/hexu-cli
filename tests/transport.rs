@@ -821,6 +821,7 @@ fn headless_streams_new_and_resumed_turns() {
             } else {
                 assert_eq!(req["type"], "create_agent_request");
                 assert_eq!(req["config"]["provider"], "test-provider");
+                assert_eq!(req["config"]["cwd"], r"C:\Projects\demo");
                 send(&mut ws, json!({"type":"status","payload":{
                     "requestId":req["requestId"],"status":"agent_created","agentId":"test-agent"
                 }}));
@@ -850,9 +851,14 @@ fn headless_streams_new_and_resumed_turns() {
                 "requestId":req["requestId"],"status":status,"lastMessage":"a\nb"
             }}));
         });
-        let mut child = isolated(&tmp)
-            .args(["headless", "--host", &url])
-            .args(if resume { ["--resume", "test"] } else { ["--provider", "test-provider"] })
+        let mut command = isolated(&tmp);
+        command.args(["headless", "--host", &url]);
+        if resume {
+            command.args(["--resume", "test"]);
+        } else {
+            command.args(["--provider", "test-provider", "--cwd", r"C:\Projects\demo"]);
+        }
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -875,6 +881,33 @@ fn headless_streams_new_and_resumed_turns() {
         assert_eq!(rows[2]["status"], status);
         assert_eq!(rows[2]["type"], "result");
     }
+}
+
+#[test]
+fn headless_requires_a_directory_for_a_new_remote_agent() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = host(&listener);
+    let server = thread::spawn(move || {
+        let mut ws = handshake(listener, false);
+        assert!(ws.read().unwrap().is_close(), "must not send a create request");
+    });
+    let mut child = isolated(&tmp)
+        .args(["headless", "--host", &url, "--provider", "test-provider"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"prompt").unwrap();
+    let out = child.wait_with_output().unwrap();
+    server.join().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("specify --cwd on the remote host"), "{out:?}");
 }
 
 /// Saved terminals in a daemon home whose own daemon is "test".

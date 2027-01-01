@@ -8,9 +8,10 @@ hexu headless --provider "$PROVIDER" < prompt.txt
 hexu headless --resume "$AGENT_ID" < follow-up.txt
 ```
 
-Set `PROVIDER` to an installed provider ID. A new agent uses the current
-directory unless you pass `--cwd`. For a remote daemon, pass its endpoint
-with `--host` and its project directory with `--cwd` when creating an agent.
+Set `PROVIDER` to a provider installed on the daemon host. A new local agent
+uses your current directory by default. When creating a remote agent, pass the
+daemon endpoint with `--host` and a directory on that host with `--cwd`. Use
+the remote host's path syntax.
 Resume accepts a full agent ID, a unique prefix or an exact title. The follow-up
 queues behind active work on the existing agent.
 
@@ -26,6 +27,8 @@ resume target cannot be resolved, 6 for timeout, 11 for daemon or turn errors,
 and 13 when the agent needs permission or input. Answer pending requests through
 a connected client. The agent remains available after the headless command exits.
 CLI and connection errors are reported on stderr.
+
+## Update channels
 
 The default `stable` channel uses published stable releases. Select `nightly`
 to include published prereleases in normal version selection. Both channels

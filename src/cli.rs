@@ -207,7 +207,8 @@ fn help(words: &[String], p: &Paths) -> Result<String> {
             ),
         ]);
         return Ok(format!(
-            "hexu installs and runs hexu-server, its background service. It is experimental.\n\nUSAGE\n  hexu <command> [options]\n\nEXAMPLES\n{examples}\n\nCOMMANDS\n{list}\n\nOPTIONS\n{}\n\nENVIRONMENT\n  HEXU_PREFIX  where to install, now {}\n  HEXU_HOME    settings of hexu, and the daemon home in server/paseo, now {}\n  PASEO_HOME   another daemon home, if HEXU_HOME is not set. The home is now {}\n  HEXU_DEBUG   set to 1 for the stack trace of an error\n\nHelp for a command: hexu help <command>\nDocs: https://github.com/hexuai/hexu#install\nIssues: https://github.com/hexuai/hexu/issues",
+            "{}\n\nUSAGE\n  hexu <command> [options]\n\nEXAMPLES\n{examples}\n\nCOMMANDS\n{list}\n\nOPTIONS\n{}\n\nENVIRONMENT\n  HEXU_PREFIX  installation prefix: {}\n  HEXU_HOME    Hexu state directory: {}\n  PASEO_HOME   daemon home override when HEXU_HOME is unset\n  HEXU_DEBUG   set to 1 for the stack trace of an error\n\nDefault daemon home: {}\n\nHelp for a command: hexu help <command>\nDocs: https://github.com/hexuai/hexu#install\nIssues: https://github.com/hexuai/hexu/issues",
+            SPEC.s("description"),
             opts(&[]),
             p.prefix.display(),
             paseo_home::hexu_home(&home()).display(),

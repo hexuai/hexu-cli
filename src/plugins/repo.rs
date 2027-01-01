@@ -387,7 +387,12 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
     } else {
         "installed"
     };
-    if !stage {
+    if update && old["path"].as_str().map(place).as_deref() == Some(path.as_path())
+        && cfg["pluginsEnabled"] == true
+        && cfg["plugins"][id]["enabled"] != false
+    {
+        c.note(format!("to apply the update on a running daemon, use hexu plugin reload {id} with the same daemon home"));
+    } else if !stage {
         c.note("a running daemon picks up the change at its next start: hexu restart");
     }
     c.emit(
