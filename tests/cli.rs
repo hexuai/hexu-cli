@@ -1368,14 +1368,18 @@ fn hexu_and_paseo_share_one_home() {
 
     // Reading creates nothing, and another home needs no link.
     assert_eq!(home(data(plain(&["status"]))), own);
+    let local_socket = json!({"daemon": {"listen": f.path("test-daemon.sock")}}).to_string();
+    f.put("test home/config.json", &local_socket);
     f.data(&["start"]);
-    plain(&["start", "--home", "other"]);
+    f.put("other/config.json", &local_socket);
+    data(plain(&["start", "--home", "other"]));
     assert!(!f.path(".hexu/server").exists() && !f.path(".paseo").exists());
 
     // Sessions of upstream Paseo are there after the link, and its home stays one folder.
     let db = f.put(".paseo/paseo.db", "sessions");
+    f.put(".paseo/config.json", &local_socket);
     assert_eq!(home(data(plain(&["status"]))), f.path(".paseo"), "not linked yet");
-    plain(&["start"]);
+    data(plain(&["start"]));
     assert_eq!(fs::read_link(&own).unwrap(), f.path(".paseo"));
     assert_eq!(read(own.join("paseo.db")), "sessions");
     assert!(read(f.path("calls")).ends_with(&format!(
@@ -1396,8 +1400,7 @@ fn hexu_and_paseo_share_one_home() {
     let both = |argv: &[&str]| {
         f.cmd(argv).env("HEXU_HOME", f.path("state of hexu")).output().unwrap()
     };
-    fs::create_dir(f.path("test home")).unwrap();
-    both(&["start"]);
+    data(both(&["start"]));
     assert_eq!(home(data(both(&["status"]))), f.path("state of hexu/server/paseo"));
     assert_eq!(
         fs::read_link(f.path("state of hexu/server/paseo")).unwrap(),
@@ -2217,6 +2220,10 @@ fn bubblewrap_shadows_on_fake_daemon_start() {
     {
         return;
     }
+    f.put(
+        "test home/config.json",
+        &json!({"daemon": {"listen": f.path("test-daemon.sock")}}).to_string(),
+    );
     f.release(
         r#"
 case "$2" in
