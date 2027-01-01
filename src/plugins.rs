@@ -485,9 +485,11 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
         "changed": false,
     });
     let sources = bundled(&p.opt.join(&release));
-    let root = p.home.join("plugins");
-    files::mkdir(&root)?;
     let config = p.home.join("config.json");
+    if sources.is_empty() && config_snapshot(&config)?.is_none() {
+        return Ok(data);
+    }
+    let root = p.home.join("plugins");
     let _lock = Lock::acquire(&p.home.join(".hexu-config.lock"), &config)?;
     let state = root.join(STATE);
     let managed = json_file(root.join("sources.json"));
@@ -523,6 +525,7 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
     if sources.is_empty() {
         return Ok(data);
     }
+    files::mkdir(&root)?;
     let mut entries = Vec::new();
     let mut path_migrations: Vec<(String, PathBuf, PathBuf)> = Vec::new();
     let mut key_migrations: Vec<(String, PathBuf, String, PathBuf, bool)> = Vec::new();
