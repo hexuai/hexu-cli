@@ -70,6 +70,9 @@ fn numbered(rest: &str) -> bool {
 fn server_tag(s: &str) -> bool {
     s.starts_with("hexu-server-v") || s.starts_with('v')
 }
+fn newer_server(installed: &str, available: &str) -> bool {
+    server_tag(installed) && server_tag(available) && rank(installed) > rank(available)
+}
 fn rank(s: &str) -> (bool, Vec<u64>) {
     (
         hexu_tag(s) || s.starts_with("hexu-ui-v") || s.starts_with("hexu-server-v"),
@@ -282,15 +285,30 @@ impl Net {
             r => r.map(Some),
         }
     }
+    fn asset_exists(self, repo: &str, tag: &str, asset: &str) -> Result<bool> {
+        match self.response(&url(repo, tag, asset), true, false, true) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind == "not_found" => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+    fn latest_server_asset(self, tag: &str) -> Result<String> {
+        for asset in daemon_asset_candidates() {
+            if self.asset_exists(SERVER_REPO, tag, &asset)? {
+                return Ok(asset);
+            }
+        }
+        Err(error(
+            "unavailable",
+            format!("{tag} has no gateway build for {}", host()),
+        )
+        .hint("the release list is unavailable; try again to check for an earlier build"))
+    }
     /// Where `asset` of the hexu-ui release `tag` is, if it is published.
     fn desktop(self, tag: &str, asset: &str) -> Result<Option<Source>> {
         let checksum = |repo: &str, tag: &str| -> Result<Option<String>> {
-            if packaged(asset) {
-                match self.response(&url(repo, tag, asset), true, false, true) {
-                    Ok(_) => {}
-                    Err(e) if e.kind == "not_found" => return Ok(None),
-                    Err(e) => return Err(e),
-                }
+            if packaged(asset) && !self.asset_exists(repo, tag, asset)? {
+                return Ok(None);
             }
             self.optional(repo, tag, asset)
         };
@@ -428,7 +446,10 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: C
         // The latest release may be published before this host's build.
         match server_list.as_deref() {
             Some(releases) => select_server(releases, channel).map(|(tag, asset)| (tag, Some(asset))),
-            None => server_latest.as_deref().filter(|tag| server_tag(tag)).map(|tag| (tag, None)),
+            None => match server_latest.as_deref().filter(|tag| server_tag(tag)) {
+                Some(tag) => Some((tag, Some(net.latest_server_asset(tag)?))),
+                None => None,
+            },
         }
     } else if hexu {
         cli.map(|t| (t, None))
@@ -1309,7 +1330,8 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
         let existing = ui.then(|| installed_ui(p)).flatten();
         Ok((a.join().unwrap()?, b.join().unwrap()?, existing))
     })?;
-    let daemon_change = daemon && (!has || current.as_ref() != Some(&t.tag));
+    let daemon_ahead = has && current.as_deref().is_some_and(|tag| newer_server(tag, &t.tag));
+    let daemon_change = daemon && !daemon_ahead && (!has || current.as_ref() != Some(&t.tag));
     let previous = existing.as_ref().and_then(|u| u.tag.as_deref());
     let ui_change = t
         .ui
@@ -1349,12 +1371,12 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
         ),
         None if t.ui.as_deref().is_some_and(|u| u != t.tag) => {
             format!(
-                "latest release: {} (hexu-ui: {})",
+                "latest compatible hexu-server release: {} (hexu-ui: {})",
                 t.tag,
                 t.ui.as_deref().unwrap()
             )
         }
-        _ => format!("latest release: {}", t.tag),
+        _ => format!("latest compatible hexu-server release: {}", t.tag),
     }];
     let state = |change: bool, from: &str, to: &str| {
         if change {
@@ -1373,14 +1395,13 @@ fn check(c: &Cli, p: &Paths, t: &Tags, net: Net, only: Option<&str>, image: bool
         ))
     }
     if daemon {
-        lines.push(format!(
-            "hexu-server: {}",
-            state(
-                daemon_change,
-                current.as_deref().unwrap_or("not installed"),
-                &t.tag
-            )
-        ))
+        let installed = current.as_deref().unwrap_or("not installed");
+        let status = if daemon_ahead {
+            format!("keeping {installed}, which is newer than {}", t.tag)
+        } else {
+            state(daemon_change, installed, &t.tag)
+        };
+        lines.push(format!("hexu-server: {status}"));
     }
     if ui {
         lines.push(format!(
@@ -1493,6 +1514,17 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let _lock = p.lock()?;
     #[cfg(windows)]
     repair(p)?;
+    if server
+        && p.binary().is_some()
+        && let Some(installed) = p.tag().filter(|tag| newer_server(tag, &tags.tag))
+    {
+        c.note(format!(
+            "keeping hexu-server {installed}, which is newer than {}",
+            tags.tag
+        ));
+        tags.tag = installed;
+        tags.daemon_asset = None;
+    }
     let preserve = plugins::preserve(&p.home);
     let (paseo_changed, hexu_ui_changed) = if server {
         install(c, p, &tags, image, ui)?
@@ -1877,19 +1909,26 @@ mod tests {
         let mode_srv = mode.clone();
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen_srv = seen.clone();
+        let legacy_asset = legacy_file.clone();
         let server = thread::spawn(move || {
-            for stream in listener.incoming().take(6) {
+            for stream in listener.incoming().take(14) {
                 let mut stream = stream.unwrap();
                 let mut req = [0u8; 1024];
                 let n = stream.read(&mut req).unwrap_or(0);
                 let line = std::str::from_utf8(&req[..n]).unwrap_or("").lines().next().unwrap_or("");
                 let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
                 seen_srv.lock().unwrap().push(path.clone());
+                let mode = mode_srv.load(std::sync::atomic::Ordering::SeqCst);
                 let resp = if path.contains(&format!("/{SERVER_REPO}/releases/latest")) {
+                    let tag = if mode < 2 {
+                        "hexu-ui-v1.1.11"
+                    } else {
+                        "hexu-server-v1.0.5"
+                    };
                     format!(
-                        "HTTP/1.1 302 Found\r\nLocation: http://{addr}/{SERVER_REPO}/releases/tag/hexu-ui-v1.1.11\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nLocation: http://{addr}/{SERVER_REPO}/releases/tag/{tag}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
-                } else if mode_srv.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                } else if mode == 0 {
                     let body = if path.contains(&format!("/repos/{CLI_REPO}/releases")) {
                         &cli_body
                     } else if path.contains(&format!("/repos/{UI_REPO}/releases")) {
@@ -1903,6 +1942,14 @@ mod tests {
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     )
+                } else if path.contains("/releases/download/") {
+                    assert!(line.starts_with("HEAD "), "{line}");
+                    let status = if mode == 3 && path.ends_with(&legacy_asset) {
+                        "200 OK"
+                    } else {
+                        "404 Not Found"
+                    };
+                    format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 } else {
                     "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
                 };
@@ -1924,6 +1971,16 @@ mod tests {
         let err = resolve_tags(net, false, true, None, Channel::Stable).err().unwrap();
         assert_eq!(err.kind, "unavailable");
         assert!(err.message.contains("hexu-ui-v1.1.11"), "{}", err.message);
+
+        mode.store(2, std::sync::atomic::Ordering::SeqCst);
+        let err = resolve_tags(net, false, true, None, Channel::Stable).err().unwrap();
+        assert_eq!(err.kind, "unavailable");
+        assert!(err.message.contains("hexu-server-v1.0.5 has no gateway build"), "{}", err.message);
+
+        mode.store(3, std::sync::atomic::Ordering::SeqCst);
+        let fallback = resolve_tags(net, false, true, None, Channel::Stable).unwrap();
+        assert_eq!(fallback.tag, "hexu-server-v1.0.5");
+        assert_eq!(fallback.daemon_asset.as_deref(), Some(legacy_file.as_str()));
         unsafe { std::env::remove_var("HEXU_GITHUB") };
         server.join().unwrap();
 

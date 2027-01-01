@@ -589,6 +589,33 @@ impl GitHub {
         );
     }
 }
+
+#[test]
+fn a_missing_platform_build_does_not_downgrade_the_installed_gateway() {
+    let (f, hub) = (Fixture::new(), GitHub::new());
+    let installed = "hexu-server-v1.0.4";
+    let available = "hexu-server-v1.0.0";
+    f.release("paseo-current", installed, "good");
+    f.activate("paseo-current", None);
+    hub.files.lock().unwrap().insert(
+        "/repos/hexuai/hexu-server/releases".into(),
+        json!([
+            {"tag_name": "hexu-server-v1.0.5", "assets": [{"name": "hexu-server-windows-x64.exe"}]},
+            {"tag_name": available, "assets": [{"name": "hexu-server-linux-x64"}]}
+        ]).to_string().into_bytes(),
+    );
+
+    let checked = f.update(&hub, &["update", "--only-daemon", "--check"]);
+    let check = parse(&checked);
+    assert_eq!(check["current_tag"], installed);
+    assert_eq!(check["paseo_update_available"], false);
+    assert_eq!(check["update_available"], false);
+    let updated = f.update(&hub, &["update", "--only-daemon"]);
+    assert_eq!(parse(&updated)["tag"], installed);
+    assert_eq!(f.current(), "paseo-current");
+    assert!(!hub.asked.lock().unwrap().iter().any(|path| path.contains("/releases/download/")));
+}
+
 #[test]
 fn a_daemon_or_hexu_ui_that_was_rolled_back_is_not_installed_again() {
     let (f, hub) = (Fixture::new(), GitHub::new());
