@@ -596,16 +596,18 @@ pub fn apply(c: &Cli, p: &Paths, changed: bool) -> Result<bool> {
     change(c, p, &target, if restart { "restart" } else { "reload" })?;
     Ok(true)
 }
+pub fn occupied_address(endpoint: &str) -> Option<std::net::SocketAddr> {
+    let address = endpoint.parse::<std::net::SocketAddr>().ok()?;
+    std::net::TcpListener::bind(address)
+        .is_err_and(|e| e.kind() == io::ErrorKind::AddrInUse)
+        .then_some(address)
+}
+
 /// Reports an occupied port after the daemon failed to start.
 fn port_taken(e: Error, endpoint: &str) -> Error {
-    let Ok(address) = endpoint.parse::<std::net::SocketAddr>() else {
+    let Some(address) = occupied_address(endpoint) else {
         return e;
     };
-    if !std::net::TcpListener::bind(address)
-        .is_err_and(|e| e.kind() == io::ErrorKind::AddrInUse)
-    {
-        return e;
-    }
     let unit = service::status(|| None);
     let hint = if unit["unit"] == "paseo.service" && unit["active"] == "active" {
         "the old Paseo service holds it. Move it to hexu with: hexu migrate --apply, or stop it with: systemctl --user stop paseo.service".to_owned()
@@ -613,7 +615,7 @@ fn port_taken(e: Error, endpoint: &str) -> Error {
         "Stop the program using this port and run hexu start again, or change daemon.listen in the daemon home config.json. See hexu logs for startup details.".to_owned()
     };
     error(
-        e.kind,
+        "daemon",
         format!("hexu-server could not start because {address} is already used by another program."),
     )
     .hint(hint)

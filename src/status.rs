@@ -43,6 +43,9 @@ pub fn executable(pid: u32) -> Option<PathBuf> {
     }
 }
 pub fn listener(endpoint: &str, pid: Option<u32>, worker: Option<u32>) -> &'static str {
+    if cfg!(windows) && pid.is_none() && daemon::occupied_address(endpoint).is_some() {
+        return "occupied";
+    }
     if !cfg!(target_os = "linux") || endpoint.starts_with('/') || endpoint.starts_with("unix:") {
         return "unknown";
     }
@@ -92,6 +95,15 @@ pub fn listener(endpoint: &str, pid: Option<u32>, worker: Option<u32>) -> &'stat
         "unverified"
     }
 }
+#[cfg(all(test, windows))]
+#[test]
+fn doctor_detects_an_occupied_windows_listener_without_a_daemon() {
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = held.local_addr().unwrap().to_string();
+    assert_eq!(listener(&address, None, None), "occupied");
+    assert_eq!(listener(&address, Some(std::process::id()), None), "unknown");
+}
+
 #[derive(Default)]
 struct Metrics {
     start: Option<i64>,
