@@ -78,6 +78,7 @@ impl Source {
                     Command::new("git")
                         .current_dir(stage.path())
                         .env("GIT_TERMINAL_PROMPT", "0")
+                        .env("LC_ALL", "C")
                         .env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file")
                         .args(["clone", "--quiet", "--depth", "1", "--", url])
                         .arg(&checkout),
@@ -90,11 +91,12 @@ impl Source {
                             "cloning the skill repository took longer than 120 seconds",
                         )
                     } else {
-                        error("io", format!("could not run git clone: {e}"))
+                        files::git_not_run(e)
                     }
                 })?;
                 if !output.status.success() {
-                    return Err(error("io", "could not clone the skill source")
+                    let message = files::git_failure("could not clone the skill source", &output.stderr);
+                    return Err(error("io", message)
                         .hint("check that the repository and credentials are accessible"));
                 }
                 let name = url
