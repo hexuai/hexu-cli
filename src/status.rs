@@ -50,8 +50,9 @@ pub fn listener(endpoint: &str, pid: Option<u32>, worker: Option<u32>) -> &'stat
         return "unknown";
     }
     let Some(port) = endpoint
-        .rsplit_once(':')
-        .and_then(|x| x.1.parse::<u16>().ok())
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse::<u16>().ok())
         .filter(|n| *n > 0)
     else {
         return "unknown";
@@ -99,9 +100,12 @@ pub fn listener(endpoint: &str, pid: Option<u32>, worker: Option<u32>) -> &'stat
 #[test]
 fn doctor_detects_an_occupied_windows_listener_without_a_daemon() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = held.local_addr().unwrap().to_string();
-    assert_eq!(listener(&address, None, None), "occupied");
-    assert_eq!(listener(&address, Some(std::process::id()), None), "unknown");
+    let address = held.local_addr().unwrap();
+    let port = address.port();
+    for endpoint in [address.to_string(), format!("localhost:{port}"), port.to_string()] {
+        assert_eq!(listener(&endpoint, None, None), "occupied");
+        assert_eq!(listener(&endpoint, Some(std::process::id()), None), "unknown");
+    }
 }
 
 #[derive(Default)]

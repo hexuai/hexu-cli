@@ -596,8 +596,21 @@ pub fn apply(c: &Cli, p: &Paths, changed: bool) -> Result<bool> {
     change(c, p, &target, if restart { "restart" } else { "reload" })?;
     Ok(true)
 }
+fn socket_address(endpoint: &str) -> Option<std::net::SocketAddr> {
+    if let Ok(address) = endpoint.parse() {
+        return Some(address);
+    }
+    let (host, port) = endpoint.rsplit_once(':').unwrap_or(("", endpoint));
+    let port = port.parse::<u16>().ok()?;
+    let ip = match host {
+        "" | "localhost" => std::net::Ipv4Addr::LOCALHOST.into(),
+        _ => host.parse::<std::net::Ipv6Addr>().ok()?.into(),
+    };
+    Some(std::net::SocketAddr::new(ip, port))
+}
+
 pub fn occupied_address(endpoint: &str) -> Option<std::net::SocketAddr> {
-    let address = endpoint.parse::<std::net::SocketAddr>().ok()?;
+    let address = socket_address(endpoint)?;
     std::net::TcpListener::bind(address)
         .is_err_and(|e| e.kind() == io::ErrorKind::AddrInUse)
         .then_some(address)
@@ -624,7 +637,9 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     p.required()?;
     let cfg = settings::daemon(&p.home);
     let target = observe(p)?;
-    let endpoint = target["listen"].as_str().unwrap_or(&cfg.endpoint);
+    let endpoint = pid(&target)
+        .and_then(|_| target["listen"].as_str())
+        .unwrap_or(&cfg.endpoint);
     c.note(format!("target: {} ({endpoint})", p.home.display()));
     if c.command == "start"
         && pid(&target).is_none()

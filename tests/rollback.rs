@@ -263,14 +263,23 @@ fn an_occupied_port_does_not_launch_or_roll_back_a_release() {
     f.release("paseo-2", "v2", "fail");
     f.activate("paseo-2", Some("paseo-1"));
     let held = TcpListener::bind("127.0.0.1:0").unwrap();
-    fs::create_dir_all(f.path("home")).unwrap();
-    let config = json!({"daemon": {"listen": held.local_addr().unwrap().to_string()}});
-    fs::write(f.path("home/config.json"), config.to_string()).unwrap();
+    let address = held.local_addr().unwrap();
+    let port = address.port();
+    for listen in [
+        address.to_string(),
+        format!("localhost:{port}"),
+        port.to_string(),
+        format!(":{port}"),
+    ] {
+        let config = json!({"daemon": {"listen": listen}});
+        fs::write(f.path("home/config.json"), config.to_string()).unwrap();
 
-    assert!(f.fails(&["start"]).contains("already used by another program"));
-    assert!(f.starts().is_empty());
-    assert_eq!(f.current(), "paseo-2");
-    assert!(f.opt("previous").exists());
+        assert_eq!(f.data(&["doctor"])["listener"], "occupied", "{listen}");
+        assert!(f.fails(&["start"]).contains("already used by another program"), "{listen}");
+        assert!(f.starts().is_empty(), "{listen}");
+        assert_eq!(f.current(), "paseo-2");
+        assert!(f.opt("previous").exists());
+    }
 }
 #[test]
 fn a_reload_into_a_broken_worker_goes_back() {
