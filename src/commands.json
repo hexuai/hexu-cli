@@ -902,7 +902,7 @@
     },
     {
       "name": "doctor",
-      "description": "Check the installation, launchers, bundled skills, selected daemon and what Computer Use needs.",
+      "description": "Check the installation, launchers, service, daemon home, saved hosts, plugins, bundled skills, recent crashes, selected daemon and what Computer Use needs.",
       "effects": "read_only",
       "mutating": false,
       "args": [
@@ -1043,6 +1043,41 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "all issues with their severity, errors first",
+          "items": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "id",
+                "type": "string"
+              },
+              {
+                "name": "severity",
+                "type": "string",
+                "description": "error, warning or info"
+              },
+              {
+                "name": "message",
+                "type": "string"
+              },
+              {
+                "name": "fix",
+                "type": "string",
+                "nullable": true,
+                "description": "shell command that fixes it"
+              },
+              {
+                "name": "action",
+                "type": "string",
+                "nullable": true,
+                "description": "action of hexu-ui that fixes it"
+              }
+            ]
           }
         },
         {

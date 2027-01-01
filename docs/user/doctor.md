@@ -1,0 +1,28 @@
+# hexu doctor
+
+`hexu doctor` checks this computer and changes nothing. Each finding has a severity (`error`, `warning` or `info`) and, where one exists, the command that fixes it. Settings, Doctor in hexu-ui shows the same findings with buttons.
+
+```sh
+hexu doctor
+hexu doctor --json | jq '.findings[] | select(.severity == "error")'
+```
+
+| Finding | Meaning | Fix |
+| --- | --- | --- |
+| `relay.missing_key` | A relay host in `~/.hexu/ui/config.json` has no encryption key | Repair in Settings, Doctor, or pair the host again |
+| `host.unavailable` | The daemon last saw a host in its `hosts.json` offline or with an error | Settings, Connection |
+| `service.missing` | The daemon runs without a service | `hexu service install` |
+| `service.failed`, `service.inactive`, `service.disabled` | The service does not run the daemon or does not start with the computer | `hexu service restart`, `start` or `enable` |
+| `service.legacy_program`, `service.legacy_home`, `service.linked_program` | The service file has former names, or on macOS a link | `hexu migrate --fix` |
+| `service.incomplete_agent`, `service.short_path` | The LaunchAgent lacks `RunAtLoad`, `KeepAlive` or a `PATH` with Homebrew and `~/.local/bin` | Remove and install the service |
+| `service.missing_program` | The program of the service does not exist | `hexu install`, then `hexu migrate --fix` |
+| `home.split`, `home.leftover` | The daemon home has a second folder with data | By hand, because both can hold sessions |
+| `home.unmigrated` | `~/.hexu/server/paseo` does not exist yet | `hexu migrate --fix` |
+| `home.broken_link` | The daemon home links to a folder that is gone | Connect the drive or delete the link |
+| `install.broken_current`, `links.stale_hexud`, `links.legacy_hexud` | A release or launcher link is broken or has the former name | `hexu install` |
+| `path.missing`, `path.shadowed` | The shell does not find the hexu launchers, or finds another program first | The printed command |
+| `plugin.failed`, `plugin.missing_helper` | A plugin that is on did not start, or its program is missing | Settings, Plugins, or the printed command |
+| `plugin.duplicate`, `plugin.shadows_bundled` | A local copy runs beside or in place of a bundled plugin | Settings, Plugins |
+| `crash.recent` | A component crashed in the last 7 days | Settings, Bug reports |
+
+The report never holds relay keys or pairing links. `--home` leaves out the service and home checks. `issues` in the JSON output lists errors and warnings as plain text for older versions of hexu-ui.

@@ -53,6 +53,7 @@ They use the proxy in `HTTPS_PROXY` or `ALL_PROXY`: `http://`, `https://`, `sock
 | `hexu install` | Install `hexu-ui` and the local background service |
 | `hexu update --check` | Check for newer `hexu`, `hexu-ui`, and `hexu-server` releases |
 | `hexu status` | Inspect installed binaries, running service, and cgroup limits |
+| `hexu doctor` | [Find problems](docs/user/doctor.md) with the service, saved hosts, plugins and launchers, and how to fix them |
 | `hexu skills sync` | Sync bundled hexu skills into agent tool directories |
 | `hexu ssh <host>` | Forward and connect to a remote Hexu server over SSH |
 
