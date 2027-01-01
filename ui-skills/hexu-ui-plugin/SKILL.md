@@ -9,7 +9,7 @@ hexu-ui compiles `index.client.tsx` via Porffor into a native lib using hexu-ui 
 
 - **Linux only.** `hexu`-installed Linux x64 releases ship precompiled client libs; hexu-ui verifies files/ABI/platform/checksum on load; if missing/incompatible, uses a cached/fresh local build.
 - Plugin installed on a (usually local) daemon, plugin dir locally readable.
-- Local builds need hexu checkout (`make porffor-compiler` once, `HEXU_PASEO_DIR` / `../hexu-paseo` `node_modules` for `esbuild`, `node`, C compiler). hexu-ui locates `scripts/build-porffor-plugin-so.mjs` in binary ancestors/build tree/cwd; installed releases omit it (set `HEXU_UI_PLUGIN_COMPILER` to its checkout path).
+- Local builds need `node` and a C compiler. Installed hexu-server ships `plugin-runtime/build-porffor-plugin-so.mjs`, `esbuild`, `porf`. From a hexu-server checkout instead: `make porffor-compiler` once, `HEXU_PASEO_DIR` / `../hexu-paseo` `node_modules` for `esbuild`, and `HEXU_UI_PLUGIN_COMPILER` = its `scripts/build-porffor-plugin-so.mjs`.
 
 `build-porffor-plugin-so.mjs` is authoritative: search `export function NAME`/`export const NAME`, `createPluginContext`(`client`), `__createPaseoApi`(`usePaseo()`).
 
@@ -56,7 +56,7 @@ Namespace-import+feature-check (warns only): `import * as ui from "@getpaseo/plu
 
 **Look:** `theme` exposes only `colors`(`surface0`-`surface2`/`foreground`/`foregroundMuted`/`foregroundExtraMuted`/`accent`/`accentForeground`/`border`/`statusSuccess`/`statusWarning`/`statusDanger`); give others fallbacks (`theme.fontSize?.base ?? 14`). Numeric sizes (`%` only `width`/`left`); supported styles in `mergeStyleInto`(`scripts/plugin-host/elements.js`; `minWidth`/`maxHeight`/`transform`/shadows ignored). Icons: Lucide names in `resolve_icon`(`native/hexu-ui/src/plugin_aot.rs`; unknown=blocks). `Image` blank, `Markdown` plain text, `Animated` static.
 
-**State:** Closed pages drop state; `localStorage`/module vars last until exit/recompile; persist in `useSettings`/server. Never reuse built-in IDs (`subscriptions`/`alias`/`cleanup`/`yolo`/`better-paseo`/`nested-workspaces`), else hexu-ui shows its own page.
+**State:** Closed pages drop state; `localStorage`/module vars last until exit/recompile; persist in `useSettings`/server. Never reuse built-in IDs (`subscriptions`/`alias`/`cleanup`/`yolo`/`nested-workspaces`), else hexu-ui shows its own page.
 
 ## Preview without a window
 
@@ -70,7 +70,7 @@ bun scripts/preview.ts /path/to/plugin '[{"type":"Grace"},{"press":"Greet"},{"an
 ## Show it in hexu-ui
 
 1. Typecheck, `paseo plugin install /path/to/plugin` or `paseo plugin reload ID`; check `running` in `paseo plugin ls`.
-2. Ask the user to enable **Settings -> Plugins -> Run compiled plugins** in hexu-ui, open the row, and choose **Compile** (**Recompile** after client edits; `paseo plugin reload` reloads only the server).
+2. Ask the user to turn on **Settings -> Experimental -> Compiled plugins** in hexu-ui, open the plugin in **Settings -> Plugins**, and choose **Compile** (**Recompile** after client edits; `paseo plugin reload` reloads only the server).
 
 hexu-ui-only UI: `index.hexu.tsx`+`hexu/plugin` (`examples/plugins/`). Direct native compile (~10s): `node scripts/build-porffor-plugin-so.mjs /path/to/plugin/index.client.tsx /path/to/output.so`.
 
@@ -80,7 +80,7 @@ hexu-ui-only UI: `index.hexu.tsx`+`hexu/plugin` (`examples/plugins/`). Direct na
 - **"could not draw this screen":** Component threw (check preview).
 - **Works in preview, fails in hexu-ui:** Porffor difference: bisect with small variants, rewrite.
 - **Old UI after change:** Not recompiled.
-- **`build-porffor-plugin-so.mjs was not found`:** Installed release without `HEXU_UI_PLUGIN_COMPILER`.
-- **`Could not locate Porffor`:** `make porffor-compiler` not run.
+- **`Plugin UI compiler is not installed`:** Install or update hexu-server, or set `HEXU_UI_PLUGIN_COMPILER`.
+- **`Could not locate Porffor`:** `make porffor-compiler` not run in that checkout.
 
 Test in Paseo too; report clients tested and features hexu-ui omits.
