@@ -1,4 +1,5 @@
 use super::*;
+use channel::Channel;
 use sha2::{Digest, Sha256};
 const CLI_REPO: &str = "maci0/hexu-cli";
 const UI_REPO: &str = "maci0/hexu-ui";
@@ -76,11 +77,10 @@ fn newer(s: &str) -> bool {
                 format!("hexu-v{VERSION}")
             })
 }
-fn select<'a>(list: &'a [Json], asset: &str, track: &str) -> Option<&'a str> {
+fn select<'a>(list: &'a [Json], asset: &str, track: &str, channel: Channel) -> Option<&'a str> {
     list.iter()
         .filter(|j| {
-            !j.yes("draft")
-                && !j.yes("prerelease")
+            channel.accepts(j)
                 && j.arr("assets").iter().any(|a| a["name"] == asset)
         })
         .map(|j| j.s("tag_name"))
@@ -94,10 +94,10 @@ fn select<'a>(list: &'a [Json], asset: &str, track: &str) -> Option<&'a str> {
         })
         .max_by_key(|s| rank(s))
 }
-fn select_server<'a>(list: &'a [Json]) -> Option<(&'a str, String)> {
+fn select_server(list: &[Json], channel: Channel) -> Option<(&str, String)> {
     let candidates = daemon_asset_candidates();
     list.iter()
-        .filter(|j| !j.yes("draft") && !j.yes("prerelease"))
+        .filter(|j| channel.accepts(j))
         .filter_map(|j| {
             let tag = j.s("tag_name");
             if !safe(tag) || !server_tag(tag) {
@@ -221,7 +221,7 @@ struct Tags {
     hexu: Option<String>,
     ui: Option<String>,
 }
-fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>) -> Result<Tags> {
+fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>, channel: Channel) -> Result<Tags> {
     let (cli_list, server_list, server_latest, ui_list) = thread::scope(|s| {
         let cli = s.spawn(|| hexu.then(|| net.releases(CLI_REPO)).flatten());
         let srv = s.spawn(|| daemon.then(|| net.releases(SERVER_REPO)).flatten());
@@ -258,8 +258,8 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>) -> Result<
         None
     };
     let ui_list = ui_list.unwrap_or_default();
-    let cli = hexu.then(|| select(&cli_list, &hexu_asset(), "hexu")).flatten();
-    let server_from_list = daemon.then(|| select_server(&server_list)).flatten();
+    let cli = hexu.then(|| select(&cli_list, &hexu_asset(), "hexu", channel)).flatten();
+    let server_from_list = daemon.then(|| select_server(&server_list, channel)).flatten();
     let server_from_latest = server_latest.as_deref().filter(|s| server_tag(s));
     let server = match (server_from_list, server_from_latest) {
         (Some((a, asset)), Some(b)) => {
@@ -273,7 +273,7 @@ fn resolve_tags(net: Net, hexu: bool, daemon: bool, ui: Option<&str>) -> Result<
         (None, Some(b)) => Some((b, None)),
         (None, None) => None,
     };
-    let desktop = ui.and_then(|a| select(&ui_list, a, "ui")).or_else(|| {
+    let desktop = ui.and_then(|a| select(&ui_list, a, "ui", channel)).or_else(|| {
         ui_latest
             .as_deref()
             .filter(|s| s.starts_with("hexu-ui-v") || s.starts_with('v'))
@@ -1205,6 +1205,7 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
             cli,
             server,
             ui_asset(image).filter(|_| ui).map(|s| s.0),
+            Channel::configured()?,
         )?
     };
     if !installing && only.is_none() {
@@ -1359,13 +1360,25 @@ mod tests {
             {"tag_name":"hexu-v3.0.0","draft":true,"assets":[{"name":"a"}]}
         ]);
         let l = list.as_array().unwrap();
-        assert_eq!(select(l, "a", "hexu"), Some("hexu-v2.0.0-3"));
-        assert_eq!(select(l, "a", "ui"), Some("hexu-ui-v1.0.0"));
-        assert_eq!(select(l, "a", "daemon"), Some("hexu-server-v0.23.2-1"));
-        assert_eq!(select(l, "b", "hexu"), None);
+        assert_eq!(select(l, "a", "hexu", Channel::Stable), Some("hexu-v2.0.0-3"));
+        assert_eq!(select(l, "a", "ui", Channel::Stable), Some("hexu-ui-v1.0.0"));
+        assert_eq!(select(l, "a", "daemon", Channel::Stable), Some("hexu-server-v0.23.2-1"));
+        assert_eq!(select(l, "b", "hexu", Channel::Stable), None);
         assert!(rank("hexu-v1.0.0-10") > rank("hexu-v1.0.0-2"));
         assert!(rank("hexu-server-v0.23.2-10") > rank("hexu-server-v0.23.2-2"));
         assert!(rank("hexu-server-v0.23.2-1") > rank("v0.23.2-hexu-99"));
+    }
+
+    #[test]
+    fn nightly_selects_newer_prereleases_and_keeps_stable_fallback() {
+        let stable = json!({"tag_name":"hexu-v2.0.0","assets":[{"name":"a"}]});
+        let nightly = json!({"tag_name":"hexu-v2.0.0-1","prerelease":true,"assets":[{"name":"a"}]});
+        let draft = json!({"tag_name":"hexu-v3.0.0","draft":true,"prerelease":true,"assets":[{"name":"a"}]});
+        let wrong_asset = json!({"tag_name":"hexu-v4.0.0","prerelease":true,"assets":[{"name":"b"}]});
+        let list = [stable, nightly, draft, wrong_asset];
+        assert_eq!(select(&list, "a", "hexu", Channel::Stable), Some("hexu-v2.0.0"));
+        assert_eq!(select(&list, "a", "hexu", Channel::Nightly), Some("hexu-v2.0.0-1"));
+        assert_eq!(select(&list[..1], "a", "hexu", Channel::Nightly), Some("hexu-v2.0.0"));
     }
 
     #[test]
@@ -1377,7 +1390,7 @@ mod tests {
             {"tag_name": "hexu-server-v0.23.2-1", "assets": [{"name": legacy}, {"name": primary}]}
         ]);
         assert_eq!(
-            select_server(both.as_array().unwrap()),
+            select_server(both.as_array().unwrap(), Channel::Stable),
             Some(("hexu-server-v0.23.2-1", primary.clone()))
         );
 
@@ -1385,7 +1398,7 @@ mod tests {
             {"tag_name": "v0.23.2-hexu-2", "assets": [{"name": legacy}]}
         ]);
         assert_eq!(
-            select_server(legacy_only.as_array().unwrap()),
+            select_server(legacy_only.as_array().unwrap(), Channel::Stable),
             Some(("v0.23.2-hexu-2", legacy))
         );
     }
@@ -1453,14 +1466,14 @@ mod tests {
         let net = Net {
             deadline: Some(Instant::now() + Duration::from_secs(5)),
         };
-        let resolved = resolve_tags(net, true, true, Some(ui_file)).unwrap();
+        let resolved = resolve_tags(net, true, true, Some(ui_file), Channel::Stable).unwrap();
         assert_eq!(resolved.hexu.as_deref(), Some("hexu-v1.1.7"));
         assert_eq!(resolved.ui.as_deref(), Some("hexu-ui-v1.1.14"));
         assert_eq!(resolved.tag, "hexu-server-v0.23.2-1");
         assert_eq!(resolved.daemon_asset.as_deref(), Some(server_file.as_str()));
 
         mode.store(1, std::sync::atomic::Ordering::SeqCst);
-        let err = resolve_tags(net, false, true, None).err().unwrap();
+        let err = resolve_tags(net, false, true, None, Channel::Stable).err().unwrap();
         assert_eq!(err.kind, "unavailable");
         assert!(err.message.contains("hexu-ui-v1.1.11"), "{}", err.message);
         unsafe { std::env::remove_var("HEXU_GITHUB") };

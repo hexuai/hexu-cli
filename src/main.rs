@@ -1,9 +1,11 @@
+mod channel;
 mod cli;
 mod computer_use;
 mod crash;
 mod daemon;
 mod events;
 mod files;
+mod headless;
 mod install;
 mod migrate;
 mod plugins;
@@ -275,6 +277,7 @@ fn run(c: &Cli) -> Result<i32> {
         "migrate" => migrate::run(c, &p)?,
         "ssh" => ssh::run(c, &p)?,
         "events" => events::run(c, &p)?,
+        "headless" => return headless::run(c, &p),
         s if s.starts_with("term ") => return term::run(c, &p),
         _ => return Err(usage(&c.command)),
     };
