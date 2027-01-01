@@ -685,6 +685,11 @@ fn a_failed_start_names_a_taken_port() {
     assert!(e.message.contains("already used by another program"), "{}", e.message);
     assert!(e.hint.is_some());
     drop(held);
-    assert_eq!(port_taken(error("daemon", "it ended"), &endpoint).message, "it ended");
+    // A program that another test starts has the open files of this process for a moment.
+    let end = Instant::now() + Duration::from_secs(5);
+    while port_taken(error("daemon", "it ended"), &endpoint).message != "it ended" {
+        assert!(Instant::now() < end, "{endpoint} is still taken");
+        thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(port_taken(error("daemon", "it ended"), "/run/paseo.sock").message, "it ended");
 }
