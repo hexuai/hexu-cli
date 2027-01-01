@@ -14,6 +14,8 @@ Website: [https://hexu.ai](https://hexu.ai)
 curl -fsSL https://hexu.ai/install.sh | sh
 ```
 
+If no `hexu-server` release is published for your system, the script installs the rest and says so. Run `hexu install` once one is published.
+
 ### Windows
 
 Download `hexu-installer-windows-x64.exe` from [`maci0/hexu` Releases](https://github.com/maci0/hexu/releases) and run it to install `hexu`, `hexu-ui`, and `hexu-server`.
