@@ -89,21 +89,16 @@ jobs:
           HEXU_RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
           target_dir="${CARGO_TARGET_DIR:-target}"
-          installer_target_dir="${CARGO_TARGET_DIR:-installer/target}"
           if [[ "$HOST_NAME" == windows-x64 ]]; then
             target=x86_64-pc-windows-msvc
             cargo xwin build --release --locked --target "$target" --bin hexu
-            cargo xwin build --manifest-path installer/Cargo.toml --release --locked --target "$target"
             mkdir -p dist
             cp "$target_dir/$target/release/hexu.exe" dist/hexu-windows-x64.exe
-            cp "$installer_target_dir/$target/release/hexu-installer.exe" dist/hexu-installer-windows-x64.exe
             bash scripts/ci-verify-cross.sh "$target" dist/hexu-windows-x64.exe
-            bash scripts/ci-verify-cross.sh "$target" dist/hexu-installer-windows-x64.exe gui
-            (cd dist && sha256sum hexu-windows-x64.exe > hexu-windows-x64.exe.sha256 && sha256sum hexu-installer-windows-x64.exe > hexu-installer-windows-x64.exe.sha256 && sha256sum -c ./*.sha256)
+            (cd dist && sha256sum hexu-windows-x64.exe > hexu-windows-x64.exe.sha256 && sha256sum -c ./*.sha256)
             exit 0
           fi
           cargo test --locked
-          cargo test --manifest-path installer/Cargo.toml --locked
           cargo build --release --locked --target "$HEXU_RUST_TARGET" --bin hexu
           file="hexu-$HOST_NAME"
           mkdir -p builds dist
