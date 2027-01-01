@@ -31,10 +31,18 @@ const tagsByRepo = new Map<string, string[]>();
 const latestByRepo = new Map<string, string>();
 const apiReleasesByRepo = new Map<string, ApiRelease[] | null>();
 let broken = "";
+let brokenStatus = 500;
+/** Paths that drop the connection this many more times. */
+const flaky = new Map<string, number>();
 
 const server = createServer((request, response) => {
   const path = request.url!;
-  if (broken !== "" && path.includes(broken)) return response.writeHead(500).end();
+  if (broken !== "" && path.includes(broken)) return response.writeHead(brokenStatus).end();
+  const drops = flaky.get(path) ?? 0;
+  if (drops > 0) {
+    flaky.set(path, drops - 1);
+    return request.socket.destroy();
+  }
 
   for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
     if (path.startsWith(`/repos${repo}/releases`)) {
@@ -138,6 +146,8 @@ function reset(enableApi = false): void {
   latestByRepo.clear();
   apiReleasesByRepo.clear();
   broken = "";
+  brokenStatus = 500;
+  flaky.clear();
   for (const repo of [CLI_REPO, UI_REPO, SERVER_REPO]) {
     tagsByRepo.set(repo, []);
     apiReleasesByRepo.set(repo, enableApi ? [] : null);
@@ -148,6 +158,7 @@ type InstallFixture = {
   existing?: "home" | "system" | "none";
   writableSystemApps?: boolean;
   linux?: boolean;
+  env?: Record<string, string>;
 };
 
 /** Runs the script in a new isolated home and system Applications directory. */
@@ -172,8 +183,10 @@ async function install(opts: InstallFixture = {}) {
       : join(home, "Applications");
   const app = join(targetFolder, "hexu.app");
 
-  const env = {
-    ...process.env,
+  const env: Record<string, string> = {
+    ...(process.env as Record<string, string>),
+    DISPLAY: "",
+    WAYLAND_DISPLAY: "",
     HOME: home,
     HEXU_PREFIX: join(home, "prefix"),
     HEXU_HOME: join(home, ".hexu"),
@@ -181,6 +194,7 @@ async function install(opts: InstallFixture = {}) {
     HEXU_SYSTEM_APPLICATIONS: systemApps,
     HEXU_GITHUB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     PATH: `${opts.linux ? `${join(root, "linux-bin")}:` : IS_MAC ? "" : `${join(root, "bin")}:`}${process.env.PATH}`,
+    ...opts.env,
   };
   // From standard input, as `curl | sh` does. A child that reads it would eat the script.
   const child = spawn("sh", [], { env, stdio: ["pipe", "pipe", "pipe"] });
@@ -564,7 +578,87 @@ test("Linux installer preserves other daemon install failures", async () => {
   const done = await install({ linux: true, existing: "none" });
   assert.equal(done.status, 7, done.output);
   assert.match(done.output, /invalid checksum/);
+  assert.match(done.output, /daemon is not\. Run ".*\/hexu install" to try again/);
   assert.deepEqual(done.commands, ["hexu"]);
+});
+
+/** A Linux CLI that records its calls, and a UI that answers `--version`. */
+function linuxRelease(ui = "#!/bin/sh\necho hexu-ui 1.0.1\n"): void {
+  reset(true);
+  // Like `hexu install`, it leaves a current release for the desktop client to go into.
+  const cli = `#!/bin/sh\necho "hexu-v1.1.7 $1" >> "$HEXU_PREFIX/calls"\nmkdir -p "$HEXU_PREFIX/opt/hexu/current"\n`;
+  releaseIn(CLI_REPO, "hexu-v1.1.7", { "hexu-linux-x64": cli });
+  releaseIn(UI_REPO, "hexu-ui-v1.0.1", { "hexu-ui-linux-x64": ui });
+}
+
+test("retries a download that breaks off", async () => {
+  if (IS_MAC) return;
+  linuxRelease();
+  flaky.set(`${CLI_REPO}/releases/download/hexu-v1.1.7/hexu-linux-x64`, 2);
+  const done = await install({ linux: true, existing: "none" });
+  assert.equal(done.status, 0, done.output);
+  assert.match(done.output, /failed, trying again/);
+  assert.equal(done.calls, "hexu-v1.1.7 install\n");
+});
+
+test("says how to retry when a download keeps failing, and installs nothing", async () => {
+  if (IS_MAC) return;
+  linuxRelease();
+  flaky.set(`${CLI_REPO}/releases/download/hexu-v1.1.7/hexu-linux-x64`, 99);
+  const done = await install({ linux: true, existing: "none" });
+  assert.notEqual(done.status, 0);
+  assert.match(done.output, /Could not download hexu-linux-x64.*run the installer again/);
+  assert.deepEqual(done.commands, []);
+});
+
+test("tells an unreachable GitHub apart from a missing release", async () => {
+  if (IS_MAC) return;
+  reset();
+  const done = await install({ linux: true, env: { HEXU_GITHUB: "http://127.0.0.1:1" } });
+  assert.notEqual(done.status, 0);
+  assert.match(done.output, /Could not reach http:\/\/127\.0\.0\.1:1\. Check your internet connection or proxy/);
+  assert.doesNotMatch(done.output, /No release/);
+});
+
+test("names rate limiting", async () => {
+  if (IS_MAC) return;
+  linuxRelease();
+  broken = "hexu-linux-x64.sha256";
+  brokenStatus = 429;
+  const done = await install({ linux: true, existing: "none" });
+  assert.notEqual(done.status, 0);
+  assert.match(done.output, /GitHub is limiting requests.*HTTP 429/);
+});
+
+test("ends with headless or desktop next steps", async () => {
+  if (IS_MAC) return;
+  linuxRelease();
+  const headless = await install({ linux: true, existing: "none" });
+  assert.match(headless.output, /Next steps:\n {2}hexu start/);
+  assert.doesNotMatch(headless.output, /Run hexu-ui/);
+
+  const desktop = await install({ linux: true, existing: "none", env: { DISPLAY: ":0" } });
+  assert.match(desktop.output, /Next steps:\n {2}Run hexu-ui/);
+});
+
+test("warns when the Linux desktop client does not run and keeps the rest", async () => {
+  if (IS_MAC) return;
+  linuxRelease("#!/bin/sh\nexit 127\n");
+  const done = await install({ linux: true, existing: "none", env: { DISPLAY: ":0" } });
+  assert.equal(done.status, 0, done.output);
+  assert.match(done.output, /hexu-ui hexu-ui-v1\.0\.1 does not run on this system/);
+  assert.deepEqual(done.commands, ["hexu"]);
+  assert.match(done.output, /Next steps:\n {2}hexu start/);
+});
+
+test("points Windows shells to the installer", async () => {
+  if (IS_MAC) return;
+  const bin = join(root, "windows-bin");
+  mkdirSync(bin, { recursive: true });
+  program(join(bin, "uname"), 'case "$1" in -s) echo MINGW64_NT-10.0 ;; *) echo x86_64 ;; esac');
+  const done = await install({ env: { PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(done.status, 1);
+  assert.match(done.output, /hexu-installer-windows-x64\.exe/);
 });
 
 test("macOS install.sh leaves existing Paseo.app and LaunchAgents untouched", async () => {
