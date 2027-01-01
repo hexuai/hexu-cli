@@ -66,9 +66,9 @@ def check_install(hexu: str) -> None:
     def release(server_tag: str, ui_tag: str, *programs: str) -> None:
         for name, program in zip(names, programs):
             if name.startswith("hexu-ui-"):
-                repo, tag = "maci0/hexu-ui", ui_tag
+                repo, tag = "hexuai/hexu-ui", ui_tag
             else:
-                repo, tag = "maci0/hexu-server", server_tag
+                repo, tag = "hexuai/hexu-server", server_tag
             digest = hashlib.sha256(program.encode()).hexdigest()
             files[f"/{repo}/releases/download/{tag}/{name}"] = program.encode()
             files[f"/{repo}/releases/download/{tag}/{name}.sha256"] = f"{digest}  {name}\n".encode()
@@ -78,9 +78,9 @@ def check_install(hexu: str) -> None:
             path = self.path
             latest_tag = (
                 server_latest
-                if path == "/maci0/hexu-server/releases/latest"
+                if path == "/hexuai/hexu-server/releases/latest"
                 else ui_latest
-                if path == "/maci0/hexu-ui/releases/latest"
+                if path == "/hexuai/hexu-ui/releases/latest"
                 else None
             )
             body = files.get(path, b"")
@@ -166,7 +166,7 @@ def check_install(hexu: str) -> None:
         server_latest = "hexu-server-v1.2.3-3"
         ui_latest = "hexu-ui-v1.2.3-3"
         release(server_latest, ui_latest, PASEO % "three", UI)
-        tamper_repo = "maci0/hexu-ui" if has_ui else "maci0/hexu-server"
+        tamper_repo = "hexuai/hexu-ui" if has_ui else "hexuai/hexu-server"
         tamper_tag = ui_latest if has_ui else server_latest
         files[f"/{tamper_repo}/releases/download/{tamper_tag}/{names[-1]}"] += b"#"
         done = run("install")
@@ -214,8 +214,8 @@ def check_install(hexu: str) -> None:
             appimage_name = "hexu-ui-linux-x64.AppImage"
             appimage_body = (UI + "# appimage-v4\n").encode()
             appimage_sum = hashlib.sha256(appimage_body).hexdigest()
-            files[f"/maci0/hexu-ui/releases/download/{ui_latest}/{appimage_name}"] = appimage_body
-            files[f"/maci0/hexu-ui/releases/download/{ui_latest}/{appimage_name}.sha256"] = f"{appimage_sum}  {appimage_name}\n".encode()
+            files[f"/hexuai/hexu-ui/releases/download/{ui_latest}/{appimage_name}"] = appimage_body
+            files[f"/hexuai/hexu-ui/releases/download/{ui_latest}/{appimage_name}.sha256"] = f"{appimage_sum}  {appimage_name}\n".encode()
         chk = json.loads(run("update", "--check").stdout)
         assert chk["tag"] == server_latest and chk["paseo_update_available"] is True and chk["update_available"] is True, chk
         done = run("install")

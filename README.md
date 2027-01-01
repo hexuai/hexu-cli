@@ -18,14 +18,14 @@ If no `hexu-server` release is published for your system, the script installs th
 
 ### Windows
 
-Download `hexu-installer-windows-x64.exe` from [`maci0/hexu` Releases](https://github.com/maci0/hexu/releases) and run it to install `hexu`, `hexu-ui`, and `hexu-server`.
+Download `hexu-installer-windows-x64.exe` from [`hexuai/hexu` Releases](https://github.com/hexuai/hexu/releases) and run it to install `hexu`, `hexu-ui`, and `hexu-server`.
 
 ### Run from source
 
 Build and test from a checkout using `gust` (or plain `cargo`):
 
 ```sh
-git clone https://github.com/maci0/hexu-cli.git
+git clone https://github.com/hexuai/hexu-cli.git
 cd hexu-cli
 gust cargo test --locked -j 64
 gust cargo build --release --locked --bin hexu -j 64
@@ -58,7 +58,7 @@ They use the proxy in `HTTPS_PROXY` or `ALL_PROXY`: `http://`, `https://`, `sock
 
 ## Releases
 
-`hexu-v*` releases contain the CLI. The Windows installer has its own `hexu-installer-v*` releases in `maci0/hexu`. The UI and Tokio server gateway publish on [independent release tracks](docs/architecture.md#component-releases).
+`hexu-v*` releases contain the CLI. The Windows installer has its own `hexu-installer-v*` releases in `hexuai/hexu`. The UI and Tokio server gateway publish on [independent release tracks](docs/architecture.md#component-releases).
 
 ## Documentation
 
@@ -69,7 +69,7 @@ They use the proxy in `HTTPS_PROXY` or `ALL_PROXY`: `http://`, `https://`, `sock
 
 ## Related repositories
 
-- [maci0/hexu](https://github.com/maci0/hexu): umbrella documentation, plugins, and examples
-- [maci0/hexu-ui](https://github.com/maci0/hexu-ui): native desktop, web, and mobile UI
-- [maci0/hexu-server](https://github.com/maci0/hexu-server): Tokio gateway and self-extracting server bundle
-- [maci0/hexu-paseo](https://github.com/maci0/hexu-paseo): Paseo backend runtime
+- [hexuai/hexu](https://github.com/hexuai/hexu): umbrella documentation, plugins, and examples
+- [hexuai/hexu-ui](https://github.com/hexuai/hexu-ui): native desktop, web, and mobile UI
+- [hexuai/hexu-server](https://github.com/hexuai/hexu-server): Tokio gateway and self-extracting server bundle
+- [hexuai/hexu-paseo](https://github.com/hexuai/hexu-paseo): Paseo backend runtime

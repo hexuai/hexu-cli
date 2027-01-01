@@ -17,9 +17,9 @@ The installer and updater resolve each component from its own repository and tag
 
 | Release repository | Tag series | Delivers |
 | --- | --- | --- |
-| [maci0/hexu-cli](https://github.com/maci0/hexu-cli/releases) | `hexu-v*` | CLI and Windows installer |
-| [maci0/hexu-ui](https://github.com/maci0/hexu-ui/releases) | `hexu-ui-v*` | UI builds and platform packages |
-| [maci0/hexu-server](https://github.com/maci0/hexu-server/releases) | `hexu-server-v*` | Self-extracting bundle with the gateway, sibling backend binaries, and bundled plugins |
+| [hexuai/hexu-cli](https://github.com/hexuai/hexu-cli/releases) | `hexu-v*` | CLI and Windows installer |
+| [hexuai/hexu-ui](https://github.com/hexuai/hexu-ui/releases) | `hexu-ui-v*` | UI builds and platform packages |
+| [hexuai/hexu-server](https://github.com/hexuai/hexu-server/releases) | `hexu-server-v*` | Self-extracting bundle with the gateway, sibling backend binaries, and bundled plugins |
 
 `hexu-server-v1.0.0` is the gateway release tag. The bundled `hexu-paseo` backend comes from the fork's `0.23.2-tp` line and has its own version. `hexu update --check` shows available component updates.
 
@@ -34,7 +34,7 @@ flowchart LR
     Gateway <-->|"Private local endpoint"| Backend["Active backend: hexu-paseo in 1.0"]
 ```
 
-In 1.0 the Paseo backend still handles wire protocol, authentication, and pairing. The server's `Backend` trait gives the CLI and installer a stable service entry point as more backends are added. See the [server architecture](https://github.com/maci0/hexu-server/blob/main/docs/architecture.md) for launcher, forwarding, and process ownership.
+In 1.0 the Paseo backend still handles wire protocol, authentication, and pairing. The server's `Backend` trait gives the CLI and installer a stable service entry point as more backends are added. See the [server architecture](https://github.com/hexuai/hexu-server/blob/main/docs/architecture.md) for launcher, forwarding, and process ownership.
 
 ## Compile-time assets
 

@@ -4,7 +4,7 @@ pkgname=('hexu' 'hexu-ui')
 pkgver=0.23.0
 pkgrel=7
 arch=('x86_64' 'aarch64')
-url='https://github.com/maci0/hexu'
+url='https://github.com/hexuai/hexu'
 license=('Apache-2.0' 'MIT' 'OFL-1.1')
 makedepends=('git' 'nodejs>=24' 'npm' 'rust' 'cargo' 'pkgconf' 'clang' 'python' 'zig>=0.17' 'cmake' 'zstd')
 options=('!strip' '!debug' '!lto')

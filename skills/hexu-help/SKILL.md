@@ -74,5 +74,5 @@ Read the narrowest useful log slice. Before sharing, redact credentials, pairing
 
 If unresolved, collect `hexu --version`, `hexud --version`, `hexu-ui` version, OS, install and connection methods, exact error, minimal reproduction, and a small redacted log excerpt.
 
-- Hexu: <https://github.com/maci0/hexu/issues>
+- Hexu: <https://github.com/hexuai/hexu/issues>
 - Upstream Paseo: <https://github.com/getpaseo/paseo/issues>
