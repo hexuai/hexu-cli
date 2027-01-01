@@ -89,7 +89,7 @@ fn schema_help_and_aliases() {
     assert_eq!(f.run(&["version"]).stdout, version.as_bytes());
     expected["version"] = json!(version.trim());
     let commands = expected["commands"].as_array_mut().unwrap();
-    assert_eq!(commands.len(), 44);
+    assert_eq!(commands.len(), 47);
     assert_eq!(
         f.data(&["schema", "skills"])["commands"]
             .as_array()
@@ -201,10 +201,10 @@ fn group_aliases_and_defaults_appear_in_help() {
     for group in ["plugin", "plugins"] {
         assert_eq!(
             f.data(&["schema", group])["commands"].as_array().unwrap().len(),
-            6
+            9
         );
         let help = String::from_utf8(f.run(&["help", group]).stdout).unwrap();
-        for name in ["plugin add", "plugins sync"] {
+        for name in ["plugin add", "plugins sync", "plugin reload", "plugin enable", "plugin disable"] {
             assert!(help.contains(&format!("hexu {name}")), "{help}");
         }
     }
@@ -216,6 +216,32 @@ fn group_aliases_and_defaults_appear_in_help() {
     let e = command_error(f.run(&["service", "statu"]), 2);
     assert_eq!(e["hint"], "did you mean: hexu service status");
 }
+#[cfg(unix)]
+#[test]
+fn plugin_reload_runs_the_installed_backend_with_the_selected_home() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let server = f.path("prefix/opt/hexu/current/hexu-server");
+    fs::create_dir_all(server.parent().unwrap()).unwrap();
+    fs::write(&server, "#!/bin/sh\nprintf '%s\\n' \"$PASEO_HOME\" \"$@\"\nexit 7\n").unwrap();
+    fs::set_permissions(&server, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let selected_home = f.path("plugin home");
+    let output = f.run(&[
+        "plugin", "reload", "alias", "--home", selected_home.to_str().unwrap(),
+        "--host", "localhost:6768", "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(7));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().lines().collect::<Vec<_>>(),
+        [
+            selected_home.to_str().unwrap(), "plugin", "reload", "alias",
+            "--host", "localhost:6768", "--home", selected_home.to_str().unwrap(), "--json",
+        ]
+    );
+}
+
 #[test]
 fn commands_that_cannot_succeed_change_nothing() {
     let f = Fixture::new();

@@ -268,7 +268,12 @@ fn run(c: &Cli) -> Result<i32> {
         "skills list" | "skills install" | "skills update" | "skills remove" => {
             skills::command(c, &p)?
         }
-        s if s.starts_with("plugin ") => plugins::repo::command(c, &p)?,
+        "plugin reload" | "plugin enable" | "plugin disable" => {
+            return plugins::live_command(c, &p);
+        }
+        "plugin discover" | "plugin list" | "plugin add" | "plugin update" | "plugin remove" => {
+            plugins::repo::command(c, &p)?;
+        }
         "doctor" | "status" | "logs" => status::run(c, &p)?,
         "computer-use" => computer_use::command(c)?,
         "service" => service::command(c, &p)?,

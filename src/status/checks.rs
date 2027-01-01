@@ -674,7 +674,7 @@ fn duplicate_plugins(config: &Json, bundled: &[String], dir: &Path) -> Vec<Findi
     let on = enabled_plugins(config);
     let mut out = vec![];
     for id in bundled {
-        let old = plugins::legacy_id(id).filter(|old| on.contains_key(old));
+        let old = plugins::legacy_id(id).filter(|old| on.contains_key(old.as_str()));
         if let Some(old) = old
             && on.contains_key(id.as_str())
         {

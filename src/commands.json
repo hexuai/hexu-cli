@@ -1914,7 +1914,9 @@
     {
       "name": "plugin add",
       "aliases": [
-        "plugins add"
+        "plugin install",
+        "plugins add",
+        "plugins install"
       ],
       "description": "Copy one trusted plugin into the selected home. New plugins start disabled unless enabled explicitly.",
       "effects": "idempotent",
@@ -2001,6 +2003,7 @@
     {
       "name": "plugin list",
       "aliases": [
+        "plugin ls",
         "plugins list"
       ],
       "description": "List configured plugins and external plugin sources.",
@@ -2064,6 +2067,135 @@
       ],
       "examples": [
         "hexu plugin list"
+      ]
+    },
+    {
+      "name": "plugin reload",
+      "aliases": [
+        "plugins reload"
+      ],
+      "description": "Reload a plugin on the running daemon.",
+      "effects": "non_idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "plugin ID",
+          "required": true
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "daemon endpoint"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        }
+      ],
+      "examples": [
+        "hexu plugin reload notes"
+      ]
+    },
+    {
+      "name": "plugin enable",
+      "aliases": [
+        "plugins enable"
+      ],
+      "description": "Enable a plugin on the running daemon.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "plugin ID",
+          "required": true
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "daemon endpoint"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        }
+      ],
+      "examples": [
+        "hexu plugin enable notes"
+      ]
+    },
+    {
+      "name": "plugin disable",
+      "aliases": [
+        "plugins disable"
+      ],
+      "description": "Disable a plugin on the running daemon.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "plugin ID",
+          "required": true
+        },
+        {
+          "name": "--host",
+          "type": "string",
+          "description": "daemon endpoint"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (default: ~/.hexu/server/paseo, or PASEO_HOME if set)"
+        }
+      ],
+      "errors": [
+        "not_found",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "id",
+          "type": "string"
+        }
+      ],
+      "examples": [
+        "hexu plugin disable notes"
       ]
     },
     {

@@ -4,6 +4,24 @@ use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+pub fn live_command(c: &Cli, p: &Paths) -> Result<i32> {
+    let id = c.arg("id");
+    discover::check_id(id)?;
+    let mut child = Command::new(p.required()?);
+    child.env("PASEO_HOME", &p.home);
+    child.args(["plugin", c.command.trim_start_matches("plugin "), id]);
+    if let Some(host) = c.get("host") {
+        child.arg("--host").arg(host);
+    }
+    if c.get("home").is_some() {
+        child.arg("--home").arg(&p.home);
+    }
+    if c.json {
+        child.arg("--json");
+    }
+    Ok(child.status()?.code().unwrap_or(1))
+}
+
 pub const MARK: &str = ".hexu-bundled";
 const STATE: &str = ".hexu-seeded.json";
 /// The bundled plugins of hexu-ui, below `plugins`.
@@ -324,53 +342,86 @@ fn eligible(path: &Path) -> bool {
                         .any(|v| v == "daybreak_blue" || v == "daybreak_red")
             })
 }
-pub fn legacy_id(id: &str) -> Option<&'static str> {
-    match id {
-        "alias" => Some("paseo-alias"),
-        "cleanup" => Some("paseo-cleanup"),
-        "daybreak" => Some("paseo-daybreak"),
-        "manager" => Some("paseo-manager"),
-        "parquet" => Some("paseo-parquet"),
-        "subscriptions" => Some("paseo-subscriptions"),
-        "visual-ask" => Some("paseo-visual-ask"),
-        "yolo" => Some("paseo-yolo"),
-        _ => None,
+pub fn legacy_id(id: &str) -> Option<String> {
+    (valid(id) && !id.starts_with("paseo-")).then(|| format!("paseo-{id}"))
+}
+
+// Missing paths count as empty. Existing links and other non-directories are left alone.
+fn storage_entries(path: &Path) -> io::Result<Option<Vec<fs::DirEntry>>> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => fs::read_dir(path)?.collect::<io::Result<_>>().map(Some),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Some(Vec::new())),
+        Err(e) => Err(e),
     }
 }
 
-/// Non-destructively copies `src` to `dst` when `src` is a directory and `dst` does not exist yet.
-fn copy_dir_if_missing(src: &Path, dst: &Path) -> Result {
-    if !dir(src) || dst.symlink_metadata().is_ok() {
-        return Ok(());
+fn copy_storage_tree(entries: Vec<fs::DirEntry>, target: &Path) -> Result {
+    for entry in entries {
+        let kind = entry.file_type()?;
+        let dest = target.join(entry.file_name());
+        if kind.is_dir() {
+            fs::create_dir(&dest)?;
+            copy_storage_tree(fs::read_dir(entry.path())?.collect::<io::Result<_>>()?, &dest)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), &dest)?;
+        } else {
+            return Err(error("conflict", format!("unsupported storage entry {}", entry.path().display())));
+        }
     }
-    let Some(parent) = dst.parent() else {
-        return Ok(());
-    };
-    files::mkdir(parent)?;
-    let stage = tempfile::Builder::new()
-        .prefix(".migrate-stage.")
-        .tempdir_in(parent)?;
-    fn copy_recursive(from: &Path, to: &Path) -> Result {
-        for entry in files::list(from) {
-            let Some(name) = entry.file_name() else {
-                continue;
-            };
-            let meta = entry.symlink_metadata()?;
-            let dest = to.join(name);
-            if meta.is_dir() {
-                fs::create_dir(&dest)?;
-                copy_recursive(&entry, &dest)?;
-            } else if meta.is_file() {
-                fs::copy(&entry, &dest)?;
+    Ok(())
+}
+
+fn restore_legacy_storage(home: &Path, id: &str, old_id: &str) -> Result {
+    for area in ["plugin-settings", "plugin-data"] {
+        let root = home.join(area);
+        let target = root.join(id);
+        if !storage_entries(&target)?.is_some_and(|entries| entries.is_empty()) {
+            continue;
+        }
+        let mut entries = storage_entries(&root.join(old_id))?.unwrap_or_default();
+        if entries.is_empty() {
+            let mut backups = storage_entries(&home.join("cleanup-backups"))?.unwrap_or_default();
+            backups.sort_by_key(|entry| entry.file_name());
+            for backup in backups.into_iter().rev() {
+                if !backup.file_type()?.is_dir() {
+                    continue;
+                }
+                let backup = backup.path();
+                entries = storage_entries(&backup.join(area).join(old_id))?.unwrap_or_default();
+                // Older cleanup runs stored settings directly under the backup directory.
+                if entries.is_empty() && area == "plugin-settings" {
+                    entries = storage_entries(&backup.join(old_id))?.unwrap_or_default();
+                }
+                if !entries.is_empty() {
+                    break;
+                }
             }
         }
-        Ok(())
-    }
-    copy_recursive(src, stage.path())?;
-    files::sync_tree(stage.path())?;
-    if dst.symlink_metadata().is_err() {
-        fs::rename(stage.path(), dst)?;
-        files::sync_dir(parent);
+        if entries.is_empty() {
+            continue;
+        }
+        files::mkdir(&root)?;
+        let stage = tempfile::Builder::new().prefix(".migrate-stage.").tempdir_in(&root)?;
+        copy_storage_tree(entries, stage.path())?;
+        files::sync_tree(stage.path())?;
+        match fs::remove_dir(&target) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                if !storage_entries(&target)?.is_some_and(|entries| entries.is_empty()) {
+                    continue;
+                }
+                return Err(e.into());
+            }
+        }
+        if let Err(e) = fs::rename(stage.path(), &target) {
+            if !storage_entries(&target)?.is_some_and(|entries| entries.is_empty()) {
+                continue;
+            }
+            return Err(e.into());
+        }
+        files::sync_dir(&root);
     }
     Ok(())
 }
@@ -430,9 +481,6 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
         "changed": false,
     });
     let sources = bundled(&p.opt.join(&release));
-    if sources.is_empty() {
-        return Ok(data);
-    }
     let root = p.home.join("plugins");
     files::mkdir(&root)?;
     let config = p.home.join("config.json");
@@ -456,6 +504,20 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
             "left {} unchanged (invalid JSON)",
             config.display()
         ))
+    }
+    // Finish migration before staging any plugin or editing the configuration.
+    let storage_ids = sources
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .chain(cfg["plugins"].as_object().into_iter().flatten().map(|(id, _)| id.as_str()))
+        .collect::<BTreeSet<_>>();
+    for id in storage_ids {
+        if let Some(old_id) = legacy_id(id) {
+            restore_legacy_storage(&p.home, id, &old_id)?;
+        }
+    }
+    if sources.is_empty() {
+        return Ok(data);
     }
     let mut entries = Vec::new();
     let mut path_migrations: Vec<(String, PathBuf, PathBuf)> = Vec::new();
@@ -490,20 +552,20 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
             && !ids.contains(&id)
         {
             legacy_id(&id).and_then(|old_id| {
-                let old_target = root.join(old_id);
+                let old_target = root.join(&old_id);
                 let old_marker = old_target.join(MARK);
                 let old_present = old_target.symlink_metadata().is_ok();
-                let old_entry = &cfg["plugins"][old_id];
+                let old_entry = &cfg["plugins"][&old_id];
                 let old_in_config = old_entry.is_object();
-                let old_seeded = ids.contains(old_id);
-                let old_managed = managed.get(old_id).is_some();
+                let old_seeded = ids.contains(&old_id);
+                let old_managed = managed.get(&old_id).is_some();
                 if !old_present && !old_in_config && !old_seeded && !old_managed {
                     return None;
                 }
                 let old_points = old_entry["path"]
                     .as_str()
                     .is_some_and(|s| !s.is_empty() && located(s) == old_target);
-                let old_hexu_ui_target = hexu_ui_root.join(old_id);
+                let old_hexu_ui_target = hexu_ui_root.join(&old_id);
                 let old_points_hexu_ui = old_entry["source"] == "directory"
                     && old_entry["path"]
                         .as_str()
@@ -512,7 +574,7 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
                     && !old_managed
                     && (!old_present || (dir(&old_target) && old_marker.is_file()))
                 {
-                    intact_hexu_ui_bundle_version(&old_hexu_ui_target, old_id)
+                    intact_hexu_ui_bundle_version(&old_hexu_ui_target, &old_id)
                 } else {
                     None
                 };
@@ -568,15 +630,6 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
                     &src,
                     &json!({"version":1,"id":id,"bundleVersion":src_bundle_ver,"tag":tag,"digest":digest}),
                 )?;
-                // Preserve plugin-settings and plugin-data non-destructively under the unprefixed ID.
-                let _ = copy_dir_if_missing(
-                    &p.home.join("plugin-settings").join(old_id),
-                    &p.home.join("plugin-settings").join(&id),
-                );
-                let _ = copy_dir_if_missing(
-                    &p.home.join("plugin-data").join(old_id),
-                    &p.home.join("plugin-data").join(&id),
-                );
                 let expected_old_path = if old_hexu_ui_bundle.is_some() {
                     old_hexu_ui_target
                 } else {
@@ -592,7 +645,7 @@ pub fn sync(p: &Paths, tag: &str) -> Result<Json> {
                 if old_present && dir(&old_target) && old_marker.is_file() {
                     obsolete_dirs.push(old_target);
                 }
-                ids.remove(old_id);
+                ids.remove(&old_id);
                 ids.insert(id.clone());
                 "updated"
             } else {
@@ -1080,6 +1133,15 @@ mod merge_tests {
         fs::create_dir_all(home.join("plugin-data/paseo-manager")).unwrap();
         fs::write(home.join("plugin-data/paseo-manager/memories.json"), r#"{"entries":[{"key":"k","value":"v"}]}"#).unwrap();
 
+        let community_settings = home.join("plugin-settings/community-notes");
+        let backup_settings = home.join("cleanup-backups/20270101/paseo-community-notes");
+        let backup_data = home.join("cleanup-backups/20270101/plugin-data/paseo-community-notes");
+        for dir in [&community_settings, &backup_settings, &backup_data] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(backup_settings.join("preferences.json"), "saved preferences").unwrap();
+        fs::write(backup_data.join("notes.json"), "saved notes").unwrap();
+
         // 3. User-modified paseo-cleanup (no bundled marker) -> must stay skipped_user.
         let user_cleanup = home.join("plugins").join("paseo-cleanup");
         fs::create_dir_all(&user_cleanup).unwrap();
@@ -1098,7 +1160,8 @@ mod merge_tests {
                 "plugins": {
                     "paseo-alias": {"source":"directory","path":old_alias,"enabled":false},
                     "paseo-manager": {"source":"directory","path":old_manager,"enabled":true},
-                    "paseo-cleanup": {"source":"directory","path":user_cleanup,"enabled":true}
+                    "paseo-cleanup": {"source":"directory","path":user_cleanup,"enabled":true},
+                    "community-notes": {"source":"directory","path":"community-notes","enabled":true}
                 }
             }),
         )
@@ -1142,11 +1205,26 @@ mod merge_tests {
         );
         assert!(home.join("plugin-data/paseo-manager/memories.json").is_file());
 
+        assert_eq!(
+            fs::read_to_string(community_settings.join("preferences.json")).unwrap(),
+            "saved preferences"
+        );
+        let current_notes = home.join("plugin-data/community-notes/notes.json");
+        assert_eq!(fs::read_to_string(&current_notes).unwrap(), "saved notes");
+        assert!(backup_settings.join("preferences.json").is_file());
+        assert!(backup_data.join("notes.json").is_file());
+        fs::write(&current_notes, "current notes").unwrap();
+
         // Running sync again is completely idempotent.
         let out2 = sync(&paths, "v0.23.2-hexu-10").unwrap();
         assert_eq!(out2["changed"], false);
         assert_eq!(out2["unchanged"], json!(["alias", "manager", "parquet", "shared-board"]));
         assert_eq!(out2["skipped_user"], json!(["cleanup"]));
         assert_eq!(out2["skipped_removed"], json!(["yolo"]));
+        assert_eq!(
+            fs::read_to_string(home.join("plugin-settings/alias/aliases.json")).unwrap(),
+            r#"{"values":{"aliases":{"hi":"hello"}}}"#
+        );
+        assert_eq!(fs::read_to_string(current_notes).unwrap(), "current notes");
     }
 }
