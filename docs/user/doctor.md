@@ -9,6 +9,8 @@ hexu doctor --json | jq '.findings[] | select(.severity == "error")'
 
 | Finding | Meaning | Fix |
 | --- | --- | --- |
+| `install.missing` | `hexu-server` is not installed | `hexu install` |
+| `hosts.file` | Saved host file (`hosts.json` or UI config) could not be read or parsed | Inspect the reported path and fix invalid JSON |
 | `relay.missing_key` | A relay host in `~/.hexu/ui/config.json` has no encryption key | Repair in Settings, Doctor, or pair the host again |
 | `host.unavailable` | The daemon last saw a host in its `hosts.json` offline or with an error | Settings, Connection |
 | `service.missing` | The daemon runs without a service | `hexu service install` |
@@ -26,6 +28,7 @@ hexu doctor --json | jq '.findings[] | select(.severity == "error")'
 | `path.missing`, `path.shadowed` | The shell does not find the hexu launchers, or finds another program first | The printed command |
 | `plugin.failed`, `plugin.missing_helper` | A plugin that is on did not start, or its program is missing | Settings, Plugins, or the printed command |
 | `plugin.duplicate`, `plugin.shadows_bundled` | A local copy runs beside or in place of a bundled plugin | Settings, Plugins |
+| `skills.outdated` | Installed bundled skills are older than the current release | `hexu skills update` or Settings, Skills |
 | `crash.recent` | A component crashed in the last 7 days | Settings, Bug reports |
 
 If Doctor reports missing Alias entry points after a switch to upstream Paseo, follow the [Alias loader recovery steps](https://github.com/hexuai/hexu/blob/main/docs/migration.md#restore-the-original-alias-plugin). The existing settings files stay in the shared daemon home.
