@@ -119,6 +119,24 @@ fn store(root: &Path) -> Result {
     Ok(())
 }
 
+fn matches_retained_bundle(target: &Path, source: &Path, id: &str) -> bool {
+    let marker_path = target.join(MARK);
+    if !dir(target) || !marker_path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let marker = json_file(marker_path);
+    if marker["version"] != 1 || marker["id"] != id || marker.s("tag").is_empty() {
+        return false;
+    }
+    let expected = marker.s("digest");
+    [target, source].into_iter().all(|path| {
+        let mut hash = Sha256::new();
+        validate_link_tree(path, 0).is_ok()
+            && tree(path, None, "", &mut hash).is_ok()
+            && format!("{:x}", hash.finalize()) == expected
+    })
+}
+
 fn verify_target(target: &Path, record: &Json, force: bool) -> Result {
     if !exists(target) {
         return Ok(());
@@ -321,7 +339,41 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
     if !configured.is_null() && (old["id"] != id || moved || stage) {
         return Err(error("conflict", "plugin ID is already configured"));
     }
+    let save_config = |cfg: &Json| -> Result<()> {
+        if !files::atomic_if(
+            &config,
+            0o600,
+            |f| writeln!(f, "{cfg:#}"),
+            || Ok(config_snapshot(&config)? == snapshot),
+        )? {
+            return Err(error("conflict", "daemon configuration changed, try again"));
+        }
+        Ok(())
+    };
     if old["id"] != id && exists(&target) {
+        if !linked
+            && !exists(&record)
+            && let Some(repo) = &repo
+        {
+            let source = discover::inside(&repo.root, item.s("relativePath"))?;
+            if matches_retained_bundle(&target, &source, id) {
+                if !stage {
+                    let enabled = c.has("enable");
+                    cfg["plugins"][id] =
+                        json!({"source":"directory","path":target,"enabled":enabled});
+                    if enabled {
+                        cfg["pluginsEnabled"] = json!(true);
+                    }
+                    save_config(&cfg)?;
+                    plugin_activation_note(c, &cfg, id, false);
+                }
+                let verb = if stage { "prepared" } else { "reinstalled" };
+                return c.emit(
+                    json!({"id":id,"path":target,"linked":false,"enablePlugins":enable_plugins}),
+                    format!("{verb} {id}"),
+                );
+            }
+        }
         return Err(error(
             "conflict",
             "plugin folder is not owned by this installer",
@@ -369,15 +421,8 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         map.shift_remove(id);
     }
     publish(tmp.path(), &target, &record, remove, || {
-        if !stage
-            && !files::atomic_if(
-                &config,
-                0o600,
-                |f| writeln!(f, "{cfg:#}"),
-                || Ok(config_snapshot(&config)? == snapshot),
-            )?
-        {
-            return Err(error("conflict", "daemon configuration changed, try again"));
+        if !stage {
+            save_config(&cfg)?;
         }
         Ok(())
     })?;
@@ -398,17 +443,8 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
             c.note("if the plugin is still loaded, restart the daemon for this home to unload it");
         }
     } else if !stage {
-        let plugins_enabled = cfg["pluginsEnabled"] == true;
-        let enabled = cfg["plugins"][id]["enabled"] != false;
-        if !plugins_enabled {
-            c.note("the plugin system is disabled in this daemon home; open Settings → Plugins to enable it");
-        } else if !enabled {
-            c.note(format!("the plugin is disabled; to start it on a running daemon, run hexu plugin enable {id} for this home"));
-        } else if update && old["path"].as_str().map(place).as_deref() == Some(path.as_path()) {
-            c.note(format!("to apply the update on a running daemon, use hexu plugin reload {id} with the same daemon home"));
-        } else {
-            c.note("if the daemon is running, restart it for this home to apply the change");
-        }
+        let can_reload = update && old["path"].as_str().map(place).as_deref() == Some(path.as_path());
+        plugin_activation_note(c, &cfg, id, can_reload);
     }
     let mut summary = format!("{verb} {id}");
     if remove {
@@ -418,6 +454,18 @@ pub fn command(c: &Cli, p: &Paths) -> Result {
         json!({"id":id,"path":path,"linked":linked,"enablePlugins":enable_plugins}),
         summary,
     )
+}
+
+fn plugin_activation_note(c: &Cli, cfg: &Json, id: &str, can_reload: bool) {
+    if cfg["pluginsEnabled"] != true {
+        c.note("the plugin system is disabled in this daemon home; open Settings → Plugins to enable it");
+    } else if cfg["plugins"][id]["enabled"] == false {
+        c.note(format!("the plugin is disabled; to start it on a running daemon, run hexu plugin enable {id} for this home"));
+    } else if can_reload {
+        c.note(format!("to apply the update on a running daemon, use hexu plugin reload {id} with the same daemon home"));
+    } else {
+        c.note("if the daemon is running, restart it for this home to apply the change");
+    }
 }
 
 #[cfg(test)]

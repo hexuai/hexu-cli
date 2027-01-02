@@ -800,6 +800,75 @@ fn plugin_output_distinguishes_configuration_from_activation() {
 
 #[cfg(unix)]
 #[test]
+fn reinstall_reuses_an_intact_retained_bundle_and_its_settings() {
+    use std::os::unix::fs::MetadataExt;
+
+    let f = Fixture::new();
+    let release = f.release("echo '{\"pid\":null}'");
+    f.bundled();
+    f.data(&["plugins", "sync"]);
+    let target = f.path("test home/plugins/demo");
+    let config_path = f.path("test home/config.json");
+    let mut cfg: Value = serde_json::from_str(&read(&config_path)).unwrap();
+    cfg["plugins"].as_object_mut().unwrap().remove("demo");
+    fs::write(&config_path, cfg.to_string()).unwrap();
+
+    assert_eq!(
+        f.data(&["plugins", "sync"])["skipped_removed"],
+        json!(["demo"])
+    );
+    let settings = f.put(
+        "test home/plugin-settings/demo/display.json",
+        r#"{"theme":"dark"}"#,
+    );
+    let plugin_file = target.join("main.js");
+    let settings_inode = fs::metadata(&settings).unwrap().ino();
+    let plugin_inode = fs::metadata(&plugin_file).unwrap().ino();
+    let source = release.join("plugins/demo");
+    let source = source.to_str().unwrap();
+
+    fs::write(&plugin_file, "edited").unwrap();
+    f.fails(&["plugin", "add", source, "--enable"], 4, "conflict");
+    assert_eq!(read(&plugin_file), "edited");
+    assert_eq!(read(&config_path), cfg.to_string());
+    fs::write(&plugin_file, "v1").unwrap();
+
+    let preview = f.data(&["plugin", "discover", source]);
+    let fingerprint = preview["plugins"][0]["fingerprint"].as_str().unwrap();
+    let prepared = f.data(&[
+        "plugin",
+        "add",
+        "--stage-only",
+        "--plugin",
+        "demo",
+        "--expect",
+        fingerprint,
+        "--",
+        source,
+    ]);
+    assert_eq!(prepared["path"], json!(target));
+    assert_eq!(read(&config_path), cfg.to_string());
+
+    let mut result = f.data(&["plugin", "add", source, "--enable"]);
+    assert_eq!(result["id"], "demo");
+    assert_eq!(result["path"], json!(target));
+    let registered: Value = serde_json::from_str(&read(&config_path)).unwrap();
+    assert_eq!(registered["plugins"]["demo"]["enabled"], true);
+    assert_eq!(registered["plugins"]["demo"]["path"], json!(target));
+    assert!(!f.path("test home/plugins/.hexu-sources/demo").exists());
+    assert_eq!(fs::metadata(&plugin_file).unwrap().ino(), plugin_inode);
+    assert_eq!(fs::metadata(&settings).unwrap().ino(), settings_inode);
+
+    fs::write(&config_path, cfg.to_string()).unwrap();
+    result = f.data(&["plugin", "add", target.to_str().unwrap(), "--enable"]);
+    assert_eq!(result["path"], json!(target));
+    assert_eq!(read(&settings), r#"{"theme":"dark"}"#);
+    assert_eq!(fs::metadata(&settings).unwrap().ino(), settings_inode);
+    assert_eq!(fs::metadata(&plugin_file).unwrap().ino(), plugin_inode);
+}
+
+#[cfg(unix)]
+#[test]
 fn pair_forwards_exact_arguments_and_exit_status() {
     let f = Fixture::new();
     f.release("printf '%s\\n' \"$@\";exit 37");
