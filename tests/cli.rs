@@ -1451,6 +1451,42 @@ fn ordinary_errors_do_not_write_crash_reports() {
     assert!(!f.path(".hexu/ui/crashes").exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn no_cli_memory_cap_keeps_the_inherited_process_limit() {
+    use std::os::unix::process::CommandExt;
+
+    let f = Fixture::new();
+    f.release(
+        r#"if [ "$2" = start ]; then ulimit -d > "$HOME/inherited-limit"; fi
+echo '{"pid":null}'"#,
+    );
+    let config = json!({"daemon": {"listen": f.path("test-daemon.sock")}}).to_string();
+    f.put("test home/config.json", &config);
+    f.data(&["config", "set", "sandbox", "ulimit"]);
+    f.data(&["config", "set", "memory", "none"]);
+    f.data(&["config", "set", "cpu", "none"]);
+
+    let mut cli = f.cmd(&["start"]);
+    let limit = libc::rlimit {
+        rlim_cur: 1024 * 1024 * 1024,
+        rlim_max: 1024 * 1024 * 1024,
+    };
+    // Only lower the limit in the child so other tests keep their environment.
+    unsafe {
+        cli.pre_exec(move || {
+            if libc::setrlimit(libc::RLIMIT_DATA, &limit) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+
+    data(cli.output().unwrap());
+    assert_eq!(read(f.path("inherited-limit")).trim(), "1048576");
+}
+
 #[cfg(unix)]
 #[test]
 fn hexu_and_paseo_share_one_home() {
