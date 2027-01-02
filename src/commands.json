@@ -366,6 +366,110 @@
       ]
     },
     {
+      "name": "proxy status",
+      "description": "Show the configured loopback proxy state and local base URL.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to the path shown in hexu --help)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "enabled",
+          "type": "boolean"
+        },
+        {
+          "name": "base_url",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "name": "proxy enable",
+      "description": "Enable the loopback proxy on the next daemon start.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to the path shown in hexu --help)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "conflict",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "enabled",
+          "type": "boolean"
+        },
+        {
+          "name": "base_url",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
+      "name": "proxy disable",
+      "description": "Disable the loopback proxy on the next daemon start.",
+      "effects": "idempotent",
+      "mutating": true,
+      "args": [
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home (defaults to the path shown in hexu --help)"
+        }
+      ],
+      "errors": [
+        "parse",
+        "conflict",
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "enabled",
+          "type": "boolean"
+        },
+        {
+          "name": "base_url",
+          "type": "string"
+        },
+        {
+          "name": "changed",
+          "type": "boolean"
+        }
+      ]
+    },
+    {
       "name": "status",
       "description": "Show what is installed, daemon uptime, health, resources and limits. Text output lists unavailable features when the local daemon runs Standard Paseo.",
       "effects": "read_only",

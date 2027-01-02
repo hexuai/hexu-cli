@@ -89,7 +89,7 @@ fn schema_help_and_aliases() {
     assert_eq!(f.run(&["version"]).stdout, version.as_bytes());
     expected["version"] = json!(version.trim());
     let commands = expected["commands"].as_array_mut().unwrap();
-    assert_eq!(commands.len(), 47);
+    assert_eq!(commands.len(), 50);
     assert_eq!(
         f.data(&["schema", "skills"])["commands"]
             .as_array()
@@ -2469,4 +2469,72 @@ esac"#,
     assert_eq!(scoped.as_array().unwrap().len(), 1);
     assert_eq!(scoped[0]["target"], json!(f.path(".agents")));
     assert_eq!(scoped[0]["workspaceId"], "wks_b");
+}
+
+#[test]
+fn proxy_controls_preserve_daemon_config_and_keep_the_token_private() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.data(&["proxy", "status", "--json"]),
+        json!({"enabled": false, "base_url": "http://127.0.0.1:17922/v1", "changed": false})
+    );
+    assert!(!f.path("test home/config.json").exists());
+
+    let config = json!({
+        "daemon": {"listen": "127.0.0.1:6001"},
+        "proxy": {
+            "port": 19090,
+            "tokenEnv": "HEXU_TEST_PROXY_TOKEN",
+            "fallbackChain": [{"provider": "work", "model": "fast"}]
+        }
+    });
+    let file = f.put("test home/config.json", &format!("\u{feff}{config}"));
+    let output = f
+        .cmd(&["proxy", "enable", "--json"])
+        .env("HEXU_TEST_PROXY_TOKEN", "private-token")
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("private-token"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-token"));
+    assert_eq!(
+        data(output),
+        json!({"enabled": true, "base_url": "http://127.0.0.1:19090/v1", "changed": true})
+    );
+    assert_eq!(f.data(&["proxy", "enable", "--json"])["changed"], false);
+    assert_eq!(f.data(&["proxy", "disable", "--json"])["changed"], true);
+    let mut expected = config;
+    expected["proxy"]["enabled"] = json!(false);
+    assert_eq!(
+        serde_json::from_str::<Value>(&read(file)).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn proxy_enable_creates_config_in_the_selected_home() {
+    let f = Fixture::new();
+    let selected = f.path("separate-home");
+    assert_eq!(
+        f.data(&[
+            "proxy",
+            "enable",
+            "--home",
+            selected.to_str().unwrap(),
+            "--json"
+        ])["enabled"],
+        true
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&read(selected.join("config.json"))).unwrap(),
+        json!({"proxy": {"enabled": true}})
+    );
+}
+
+#[test]
+fn proxy_controls_preserve_invalid_config_for_repair() {
+    let f = Fixture::new();
+    let file = f.put("test home/config.json", r#"{"proxy":{"port":0}}"#);
+    let output = f.run(&["proxy", "enable"]);
+    assert!(!output.status.success());
+    assert_eq!(read(file), r#"{"proxy":{"port":0}}"#);
 }
