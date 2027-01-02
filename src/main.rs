@@ -279,6 +279,7 @@ fn run(c: &Cli) -> Result<i32> {
         "install" | "update" => updates::run(c, &p)?,
         "remove" | "prune" | "rollback" | "releases" => install::manage(c, &p)?,
         "plugins sync" => plugins::command(c, &p)?,
+        "plugins validate" => return plugins::validate::command(c, &p),
         "skills list" | "skills install" | "skills update" | "skills remove" => {
             skills::command(c, &p)?
         }

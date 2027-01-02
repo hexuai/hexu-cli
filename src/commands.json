@@ -2430,6 +2430,61 @@
       ]
     },
     {
+      "name": "plugins validate",
+      "aliases": [
+        "plugin validate"
+      ],
+      "description": "Validate plugin manifests and referenced files. Pass a manifest, a plugin directory, or a directory of plugins. With no path, check the installed plugins folder.",
+      "effects": "read_only",
+      "mutating": false,
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "description": "manifest or directory to validate"
+        },
+        {
+          "name": "--home",
+          "type": "path",
+          "description": "daemon home used when path is omitted"
+        }
+      ],
+      "errors": [
+        "io",
+        "usage",
+        "internal"
+      ],
+      "cardinality": "single",
+      "output_fields": [
+        {
+          "name": "valid",
+          "type": "boolean"
+        },
+        {
+          "name": "checked",
+          "type": "integer"
+        },
+        {
+          "name": "diagnostics",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": [
+              { "name": "manifest", "type": "path" },
+              { "name": "pointer", "type": "string" },
+              { "name": "severity", "type": "string" },
+              { "name": "message", "type": "string" },
+              { "name": "hint", "type": "string" }
+            ]
+          }
+        }
+      ],
+      "examples": [
+        "hexu plugins validate ./paseo-plugin.json",
+        "hexu plugins validate ./plugins --json"
+      ]
+    },
+    {
       "name": "plugins sync",
       "aliases": [
         "plugin sync"

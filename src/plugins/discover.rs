@@ -193,7 +193,7 @@ impl Repo {
     }
 }
 
-fn read_json(path: &Path) -> Result<Option<Json>> {
+pub(super) fn read_json(path: &Path) -> Result<Option<Json>> {
     let info = match path.symlink_metadata() {
         Ok(meta) => meta,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
