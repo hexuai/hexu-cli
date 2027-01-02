@@ -433,6 +433,143 @@ fn roll_back(
         }
     }
 }
+enum WarmHandoverOutcome {
+    Unavailable,
+    Completed {
+        warm_up_ms: Option<u64>,
+        cutover_ms: Option<u64>,
+    },
+    RolledBack(Error),
+}
+
+fn handover_available(p: &Paths, running_pid: u32) -> bool {
+    let Some(raw) = read(p.home.join("handover.json")) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<Json>(&raw) else {
+        return false;
+    };
+    val["pid"].as_u64() == Some(u64::from(running_pid))
+        && val["endpoint"].as_str().is_some_and(|s| !s.is_empty())
+        && val["token"].as_str().is_some_and(|s| !s.is_empty())
+}
+
+fn try_warm_handover(
+    c: &Cli,
+    p: &Paths,
+    bin: &Path,
+    running_pid: u32,
+) -> WarmHandoverOutcome {
+    if !handover_available(p, running_pid) {
+        return WarmHandoverOutcome::Unavailable;
+    }
+    c.note("warming replacement daemon in the background before atomic handover");
+    let limit = window().as_secs().to_string();
+    let out = match Command::new(bin)
+        .args(["daemon", "handover", "--home"])
+        .arg(&p.home)
+        .arg("--binary")
+        .arg(bin)
+        .args(["--timeout", &limit, "--json"])
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return WarmHandoverOutcome::Unavailable,
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let parsed: Option<Json> = serde_json::from_str(stdout.trim()).ok();
+    if out.status.success()
+        && let Some(ref reply) = parsed
+        && reply["ok"] == true
+    {
+        return WarmHandoverOutcome::Completed {
+            warm_up_ms: reply["warmUpMs"].as_u64(),
+            cutover_ms: reply["cutoverMs"].as_u64(),
+        };
+    }
+    if let Some(ref reply) = parsed
+        && reply["rolledBack"] == true
+    {
+        let reason = reply["error"]
+            .as_str()
+            .unwrap_or("replacement failed warm-up")
+            .to_owned();
+        return WarmHandoverOutcome::RolledBack(error("daemon", reason));
+    }
+    let combined = format!("{stdout}\n{stderr}");
+    if [
+        "unknown command",
+        "no live warm-handover endpoint",
+        "Connection refused",
+        "No such file",
+    ]
+    .iter()
+    .any(|needle| combined.contains(needle))
+    {
+        return WarmHandoverOutcome::Unavailable;
+    }
+    if files::alive(running_pid) {
+        let detail = parsed
+            .as_ref()
+            .and_then(|v| v["error"].as_str())
+            .map(str::to_owned)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| combined.trim().to_owned());
+        return WarmHandoverOutcome::RolledBack(error("daemon", detail));
+    }
+    WarmHandoverOutcome::Unavailable
+}
+
+fn finish_verified(p: &Paths) {
+    let done = p.mark_verified().and_then(|_| match p.tag() {
+        Some(tag) if versions::is_skipped(p, versions::DAEMON, &tag) => {
+            versions::unskip(p, versions::DAEMON)
+        }
+        _ => Ok(()),
+    });
+    if let Err(e) = done {
+        warn(e.message)
+    }
+}
+
+fn roll_back_without_downtime(
+    c: &Cli,
+    p: &Paths,
+    release: &str,
+    live_pid: u32,
+    cause: &Error,
+) -> Error {
+    let failed = p.current().unwrap_or_default();
+    let label = |dir: &str| {
+        files::tag(p.opt.join(dir).join(".hexu-tag"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| dir.to_owned())
+    };
+    let (new, old) = (label(&failed), label(release));
+    let reason = cause.message.lines().next().unwrap_or_default().to_owned();
+    warn(format!(
+        "{new} failed warm-up: {reason}. Keeping {old} running as PID {live_pid}"
+    ));
+    if let Err(e) = p.go_back(release) {
+        warn(e.message);
+    } else {
+        let noted = p
+            .mark_verified()
+            .and_then(|_| versions::skip(p, versions::DAEMON, &new, Some(&old), &reason));
+        if let Err(e) = noted.and_then(|_| plugins::auto(c, p, &old).map(|_| ())) {
+            warn(e.message);
+        }
+    }
+    error(
+        "daemon",
+        format!(
+            "{new} failed warm-up ({reason}). Rolled back to {old} with zero downtime (PID {live_pid} stayed running)"
+        ),
+    )
+    .hint("updates leave it out; to try it again: hexu update --only daemon")
+}
+
 pub fn change(c: &Cli, p: &Paths, target: &Json, action: &str) -> Result<(Json, bool)> {
     let bin = p.required()?;
     let id = pid(target);
@@ -501,6 +638,46 @@ pub fn change(c: &Cli, p: &Paths, target: &Json, action: &str) -> Result<(Json, 
             Ok((d, true))
         }
         _ => {
+            let previous = id.and_then(status::executable);
+            let fallback = p.fallback(previous.as_deref());
+            if action == "restart"
+                && let Some(old_pid) = id
+            {
+                match try_warm_handover(c, p, &bin, old_pid) {
+                    WarmHandoverOutcome::Completed {
+                        warm_up_ms,
+                        cutover_ms,
+                    } => {
+                        let after = observe(p).or_else(|_| confirm(p, &bin))?;
+                        finish_verified(p);
+                        let mut d = basic(&after);
+                        d["warm_handover"] = json!(true);
+                        if let Some(ms) = warm_up_ms {
+                            d["warm_up_ms"] = json!(ms);
+                        }
+                        if let Some(ms) = cutover_ms {
+                            d["cutover_ms"] = json!(ms);
+                        }
+                        return Ok((d, true));
+                    }
+                    WarmHandoverOutcome::RolledBack(cause) => {
+                        if let Some(release) = fallback {
+                            return Err(roll_back_without_downtime(
+                                c, p, &release, old_pid, &cause,
+                            ));
+                        }
+                        return Err(error(
+                            "daemon",
+                            format!(
+                                "replacement daemon failed warm-up ({}); running daemon PID {} stayed live",
+                                cause.message, old_pid
+                            ),
+                        )
+                        .hint("check: hexu logs"));
+                    }
+                    WarmHandoverOutcome::Unavailable => {}
+                }
+            }
             if id.is_some_and(ancestor) {
                 return Err(error(
                     "conflict",
@@ -508,9 +685,7 @@ pub fn change(c: &Cli, p: &Paths, target: &Json, action: &str) -> Result<(Json, 
                 )
                 .hint("run it outside the agent"));
             }
-            let previous = id.and_then(status::executable);
             let prefix = sandbox(p)?;
-            let fallback = p.fallback(previous.as_deref());
             if id.is_some() {
                 stop_keep(c, p, &bin)?
             }

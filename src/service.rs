@@ -256,7 +256,7 @@ pub fn unit(p: &Paths) -> String {
     let dir = unit_home(&p.home);
     // Both daemons use one home and one port, so starting either unit ends the other first.
     format!(
-        "{UNIT_MARK}\n[Unit]\nDescription=hexu daemon\nConflicts={PASEO_UNIT}\nAfter={PASEO_UNIT} network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nKillMode=process\nEnvironment=\"PATH={path}\"\nExecStart={exe} daemon run --home {dir}\nExecReload={exe} daemon restart --home {dir}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n"
+        "{UNIT_MARK}\n[Unit]\nDescription=hexu daemon\nConflicts={PASEO_UNIT}\nAfter={PASEO_UNIT} network-online.target\nWants=network-online.target\n\n[Service]\nType=notify\nNotifyAccess=all\nKillMode=process\nEnvironment=\"PATH={path}\"\nExecStart={exe} daemon run --home {dir}\nExecReload={exe} daemon handover --home {dir}\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n"
     )
 }
 fn execute(name: &str, args: &[&str]) -> Result {

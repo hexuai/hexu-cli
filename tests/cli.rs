@@ -1237,8 +1237,11 @@ fn service_lifecycle_in_fake_user_manager() {
     f.data(&["service", "install"]);
     let unit = f.path("cfg/systemd/user/hexu.service");
     let s = read(&unit);
+    assert!(s.contains("Type=notify"));
+    assert!(s.contains("NotifyAccess=all"));
     assert!(s.contains("KillMode=process"));
     assert!(s.contains("ExecReload="));
+    assert!(s.contains("daemon handover"));
     assert_eq!(
         f.data(&["service", "status"])["service"]["manager"],
         "systemd"
