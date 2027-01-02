@@ -2,7 +2,7 @@
   {
     "name": "memory",
     "default": "80%",
-    "description": "the total for the daemon and all it starts: 16G, 512M, 80% of the installed memory, or none; at least 256M"
+    "description": "memory cap for the daemon and its children: 16G, 512M, 80% of installed memory, or none for no added cap; at least 256M"
   },
   {
     "name": "swap",

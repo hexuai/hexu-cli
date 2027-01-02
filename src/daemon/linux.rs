@@ -413,17 +413,29 @@ pub fn sandbox(p: &Paths, cfg: &Json, require: bool) -> Result<Vec<String>> {
             )
             .hint("use hexu config set workspace-sandbox auto for automatic fallback"));
         }
-        warn(
-            "ulimit sets only the memory of each process, not a total, and ignores swap, cpu and tasks",
-        );
-        cmd = Some(vec![
-            "sh".into(),
-            "-c".into(),
-            r#"ulimit -d "$0" && exec "$@""#.into(),
-            limits
-                .mem
-                .map_or("unlimited".into(), |n| (n / 1024).to_string()),
-        ])
+        let unavailable = [
+            ("swap", limits.swap.is_some()),
+            ("cpu", limits.cpu.is_some()),
+            ("tasks", limits.tasks.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, configured)| configured.then_some(name))
+        .collect::<Vec<_>>();
+        if !unavailable.is_empty() {
+            warn(format!(
+                "ulimit cannot apply the configured limits for {}",
+                unavailable.join(", ")
+            ));
+        }
+        cmd = Some(limits.mem.map_or_else(Vec::new, |limit| {
+            warn("ulimit applies the memory cap to each process");
+            vec![
+                "sh".into(),
+                "-c".into(),
+                r#"ulimit -d "$0" && exec "$@""#.into(),
+                (limit / 1024).to_string(),
+            ]
+        }));
     }
     let mut cmd = cmd.ok_or_else(|| {
         error(
