@@ -89,7 +89,7 @@ fn schema_help_and_aliases() {
     assert_eq!(f.run(&["version"]).stdout, version.as_bytes());
     expected["version"] = json!(version.trim());
     let commands = expected["commands"].as_array_mut().unwrap();
-    assert_eq!(commands.len(), 50);
+    assert_eq!(commands.len(), 51);
     assert_eq!(
         f.data(&["schema", "skills"])["commands"]
             .as_array()
@@ -201,10 +201,10 @@ fn group_aliases_and_defaults_appear_in_help() {
     for group in ["plugin", "plugins"] {
         assert_eq!(
             f.data(&["schema", group])["commands"].as_array().unwrap().len(),
-            9
+            10
         );
         let help = String::from_utf8(f.run(&["help", group]).stdout).unwrap();
-        for name in ["plugin add", "plugins sync", "plugin reload", "plugin enable", "plugin disable"] {
+        for name in ["plugin add", "plugins sync", "plugins validate", "plugin reload", "plugin enable", "plugin disable"] {
             assert!(help.contains(&format!("hexu {name}")), "{help}");
         }
     }
@@ -2537,4 +2537,167 @@ fn proxy_controls_preserve_invalid_config_for_repair() {
     let output = f.run(&["proxy", "enable"]);
     assert!(!output.status.success());
     assert_eq!(read(file), r#"{"proxy":{"port":0}}"#);
+}
+
+#[test]
+fn validates_source_and_wasm_plugin_manifests() {
+    let f = Fixture::new();
+    let source = f.put(
+        "source/paseo-plugin.json",
+        r#"{
+          "id":"source","name":"Source","version":"1.0.0",
+          "icon":"icon.PNG","media":["./img.png","https://example.com/preview.png"],
+          "requirements":{"paseo":">=0.23.0"},"build":[["cargo","build"]],
+          "capabilities":["session.list"],"permissions":["workspace.read"],
+          "settings":{"type":"object","properties":{"enabled":{"type":"boolean"}},"required":["enabled"]}
+        }"#,
+    );
+    for name in [
+        "source/index.server.ts",
+        "source/index.client.tsx",
+        "source/icon.PNG",
+        "source/img.png",
+    ] {
+        f.put(name, "");
+    }
+    assert_eq!(
+        f.data(&["plugins", "validate", source.to_str().unwrap(), "--json"]),
+        json!({"valid":true,"checked":1,"diagnostics":[]})
+    );
+
+    f.put("compiled/paseo-plugin.json",
+        r#"{"id":"compiled","name":"Compiled","version":"2","wasm":{"abi":1,"ui":"modules/ui.wasm","server":"modules/server.wasm"}}"#);
+    f.put("compiled/modules/ui.wasm", "");
+    f.put("compiled/modules/server.wasm", "");
+    let output = f.run(&["plugins", "validate", "compiled", "-otext"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("Checked 1 manifest")
+    );
+}
+
+#[test]
+fn validation_reports_precise_paths_and_keeps_checking() {
+    let f = Fixture::new();
+    f.put(
+        "bad/paseo-plugin.json",
+        r#"{
+        "id":42,"name":" ","icon":"missing.png","media":["../outside.png","nested/../inside.png",5],
+        "permissions":["not.a.permission",3],"capabilities":"session.list",
+        "settings":{"properties":{"a/b~c":{"type":"typo","surplus":true}},"required":[4]},
+        "requirements":{"app":true,"unexpected":0},"build":[["run",false]],
+        "wasm":{"abi":2,"ui":"absent.wasm","server":"../outside.wasm","unexpected":0},
+        "typo":true
+    }"#,
+    );
+    let output = f.run(&["plugins", "validate", "bad", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["valid"], false);
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    for (severity, paths) in [
+        (
+            "error",
+            &[
+                "/id",
+                "/name",
+                "/version",
+                "/icon",
+                "/media/0",
+                "/media/1",
+                "/media/2",
+                "/permissions/1",
+                "/capabilities",
+                "/settings/properties/a~1b~0c/type",
+                "/settings/required/0",
+                "/requirements/app",
+                "/build",
+                "/build/0/1",
+                "/wasm/abi",
+                "/wasm/ui",
+                "/wasm/server",
+                "/wasm/unexpected",
+            ][..],
+        ),
+        (
+            "warning",
+            &[
+                "/permissions/0",
+                "/settings/properties/a~1b~0c/surplus",
+                "/requirements/unexpected",
+                "/typo",
+            ][..],
+        ),
+    ] {
+        for path in paths {
+            assert!(
+                diagnostics.iter().any(|d| d["pointer"] == *path
+                    && d["severity"] == severity
+                    && d["hint"].as_str().is_some_and(|s| !s.is_empty())),
+                "{path}: {report:#}"
+            );
+        }
+    }
+}
+
+#[test]
+fn validates_installed_plugin_batch_with_missing_entry_and_broken_json() {
+    let f = Fixture::new();
+    let good = r#"{"id":"good","name":"Good","version":"1","future":true}"#;
+    f.put("test home/plugins/good/hexu-plugin.json", good);
+    f.put("test home/plugins/good/index.hexu.tsx", "");
+    let valid = f.data(&["plugins", "validate", "--json"]);
+    assert_eq!(valid["valid"], true);
+    assert_eq!(valid["diagnostics"][0]["severity"], "warning");
+    f.put(
+        "test home/plugins/missing/paseo-plugin.json",
+        r#"{"id":"missing","name":"Missing","version":"1"}"#,
+    );
+    f.put("test home/plugins/broken/paseo-plugin.json", "{");
+    let output = f.run(&["plugins", "validate", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["checked"], 3);
+    let diagnostics = report["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3, "{report:#}");
+    assert!(
+        diagnostics[0]["manifest"]
+            .as_str()
+            .unwrap()
+            .contains("broken")
+    );
+    assert_eq!(diagnostics[0]["pointer"], "");
+    assert!(
+        diagnostics[2]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Missing plugin entrypoint")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn validation_rejects_symlinked_files_and_absolute_paths() {
+    let f = Fixture::new();
+    let outside = f.put("outside.png", "");
+    let manifest =
+        json!({"id":"link","name":"Link","version":"1","icon":"linked.png","media":[outside]});
+    f.put("plugin/paseo-plugin.json", &manifest.to_string());
+    std::os::unix::fs::symlink(&outside, f.path("plugin/linked.png")).unwrap();
+    std::os::unix::fs::symlink(&outside, f.path("plugin/index.server.ts")).unwrap();
+    let output = f.run(&["plugins", "validate", "plugin", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["pointer"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["/icon", "/media/0", ""]
+    );
 }
