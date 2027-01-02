@@ -1209,3 +1209,218 @@ fn term_run_through_a_tunnel_does_not_use_local_paths() {
         }
     }
 }
+
+#[test]
+fn events_bus_topics_list_tail_and_emit_round_trip_over_websocket() {
+    // 1. events topics
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let mut ws = daemon(l);
+            let req = receive(&mut ws)["message"].clone();
+            assert_eq!(req["type"], "events.catalog.request");
+            send(
+                &mut ws,
+                json!({
+                    "type": "events.catalog.response",
+                    "payload": {
+                        "requestId": req["requestId"],
+                        "busEpoch": "epoch-1",
+                        "topics": [{
+                            "topic": "agent.turn.started",
+                            "schemaVersion": 1,
+                            "publishers": ["daemon"],
+                            "activeSubscribers": 2,
+                            "publishedCount": 5
+                        }],
+                        "ring": {
+                            "busEpoch": "epoch-1",
+                            "oldestSeq": 1,
+                            "latestSeq": 5,
+                            "capacity": 2048,
+                            "buffered": 5
+                        },
+                        "activeSubscriptions": 2
+                    }
+                }),
+            );
+        });
+        let out = isolated(&tmp)
+            .args(["events", "topics", "--host", &url, "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let body = json_output(out);
+        assert_eq!(body["busEpoch"], "epoch-1");
+        assert_eq!(body["topics"][0]["topic"], "agent.turn.started");
+    }
+
+    // 2. events list
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let mut ws = daemon(l);
+            let req = receive(&mut ws)["message"].clone();
+            assert_eq!(req["type"], "events.list.request");
+            assert_eq!(req["pattern"], "agent.*");
+            assert_eq!(req["sinceSeq"], 3);
+            assert_eq!(req["limit"], 10);
+            send(
+                &mut ws,
+                json!({
+                    "type": "events.list.response",
+                    "payload": {
+                        "requestId": req["requestId"],
+                        "busEpoch": "epoch-1",
+                        "scopeFilterFingerprint": "fp-1",
+                        "events": [{
+                            "seq": 4,
+                            "eventId": "evt_4",
+                            "topic": "agent.turn.started",
+                            "source": { "kind": "daemon" },
+                            "occurredAtMs": 1_700_000_000_000i64,
+                            "schemaVersion": 1,
+                            "redaction": "metadata_only",
+                            "payload": { "ok": true }
+                        }],
+                        "ring": {
+                            "busEpoch": "epoch-1",
+                            "oldestSeq": 1,
+                            "latestSeq": 4,
+                            "capacity": 2048,
+                            "buffered": 4
+                        }
+                    }
+                }),
+            );
+        });
+        let out = isolated(&tmp)
+            .args(["events", "list", "agent.*", "--since", "3", "--limit", "10", "--host", &url, "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let body = json_output(out);
+        assert_eq!(body["events"][0]["seq"], 4);
+        assert_eq!(body["scopeFilterFingerprint"], "fp-1");
+    }
+
+    // 3. events emit
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let mut ws = daemon(l);
+            let req = receive(&mut ws)["message"].clone();
+            assert_eq!(req["type"], "events.emit.request");
+            assert_eq!(req["topic"], "custom.cli.deploy");
+            assert_eq!(req["payload"]["sha"], "abc123");
+            send(
+                &mut ws,
+                json!({
+                    "type": "events.emit.response",
+                    "payload": {
+                        "requestId": req["requestId"],
+                        "event": {
+                            "seq": 9,
+                            "eventId": "evt_9",
+                            "topic": "custom.cli.deploy",
+                            "source": { "kind": "daemon" },
+                            "occurredAtMs": 1_700_000_000_000i64,
+                            "schemaVersion": 1,
+                            "redaction": "redacted",
+                            "payload": { "sha": "abc123" }
+                        }
+                    }
+                }),
+            );
+        });
+        let out = isolated(&tmp)
+            .args([
+                "events",
+                "emit",
+                "custom.cli.deploy",
+                r#"{"sha":"abc123"}"#,
+                "--host",
+                &url,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        let body = json_output(out);
+        assert_eq!(body["event"]["seq"], 9);
+    }
+
+    // 4. events tail streams events and lag control frames
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = host(&l);
+        let server = thread::spawn(move || {
+            let mut ws = daemon(l);
+            let req = receive(&mut ws)["message"].clone();
+            assert_eq!(req["type"], "events.subscribe.request");
+            assert_eq!(req["pattern"], "agent.*");
+            send(
+                &mut ws,
+                json!({
+                    "type": "events.subscribe.response",
+                    "payload": {
+                        "requestId": req["requestId"],
+                        "subscriptionId": "sub-1",
+                        "busEpoch": "epoch-1",
+                        "generation": 0,
+                        "scopeFilterFingerprint": "fp-1",
+                        "patterns": ["agent.*"],
+                        "ring": {
+                            "busEpoch": "epoch-1",
+                            "oldestSeq": 5,
+                            "latestSeq": 5,
+                            "capacity": 2048,
+                            "buffered": 1
+                        }
+                    }
+                }),
+            );
+            send(
+                &mut ws,
+                json!({
+                    "type": "events.event",
+                    "payload": {
+                        "subscriptionId": "sub-1",
+                        "event": {
+                            "seq": 5,
+                            "eventId": "evt_5",
+                            "topic": "agent.turn.finished",
+                            "source": { "kind": "daemon" },
+                            "occurredAtMs": 1_700_000_000_000i64,
+                            "schemaVersion": 1,
+                            "redaction": "metadata_only",
+                            "payload": { "status": "idle" }
+                        }
+                    }
+                }),
+            );
+            ws.close(None).unwrap();
+        });
+        let out = isolated(&tmp)
+            .args(["events", "tail", "agent.*", "--host", &url, "--json"])
+            .output()
+            .unwrap();
+        server.join().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let lines: Vec<Value> = String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["seq"], 5);
+        assert_eq!(lines[0]["topic"], "agent.turn.finished");
+    }
+}

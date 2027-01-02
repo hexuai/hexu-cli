@@ -89,7 +89,14 @@ fn schema_help_and_aliases() {
     assert_eq!(f.run(&["version"]).stdout, version.as_bytes());
     expected["version"] = json!(version.trim());
     let commands = expected["commands"].as_array_mut().unwrap();
-    assert_eq!(commands.len(), 51);
+    assert_eq!(commands.len(), 54);
+    assert_eq!(
+        f.data(&["schema", "events"])["commands"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
     assert_eq!(
         f.data(&["schema", "skills"])["commands"]
             .as_array()

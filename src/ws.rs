@@ -349,6 +349,7 @@ pub struct Session {
     pub host: Host,
     /// The daemon may not share this machine's files.
     pub remote: bool,
+    pub events_bus: bool,
     seq: u64,
     queued: std::collections::VecDeque<Frame>,
 }
@@ -420,6 +421,7 @@ impl Session {
             ws,
             host: Host::default(),
             remote: explicit.is_some() && !e.local,
+            events_bus: false,
             seq: 0,
             queued: Default::default(),
         };
@@ -473,6 +475,7 @@ impl Session {
                         explicit.is_some(),
                     );
                     s.remote |= !s.host.server_id.is_empty() && !s.host.local;
+                    s.events_bus = j["payload"]["features"]["eventsBus"] == true;
                     return Ok(s);
                 }
                 Frame::Json(j) if j["type"] == "hello.rejected" => {
@@ -638,6 +641,54 @@ impl Session {
                     .hint(hint));
                 }
                 f if name == "subscribe_terminal" => self.queued.push_back(f),
+                _ => {}
+            }
+        }
+    }
+
+    pub fn request_dot(&mut self, name: &str, mut body: Json) -> Result<Json> {
+        let id = self.id("hexu");
+        body["type"] = json!(format!("{name}.request"));
+        body["requestId"] = json!(id);
+        self.send(body)?;
+        let ms = 15_000;
+        let until = Instant::now() + Duration::from_millis(ms);
+        let hint = "run hexu doctor on the daemon host";
+        loop {
+            match self.receive(until.saturating_duration_since(Instant::now()))? {
+                Frame::Json(mut j) if j["payload"]["requestId"] == id => {
+                    if j["type"] == format!("{name}.response") {
+                        return Ok(j["payload"].take());
+                    }
+                    if j["type"] == "rpc_error" {
+                        let code = j["payload"].s("code");
+                        let msg = j["payload"].s("error");
+                        let kind = match code {
+                            "access_denied" | "permission_denied" => "permission",
+                            "invalid_topic"
+                            | "invalid_pattern"
+                            | "invalid_payload"
+                            | "payload_too_large"
+                            | "invalid_ack" => "usage",
+                            "unavailable" => "unavailable",
+                            _ => "daemon",
+                        };
+                        return Err(error(kind, if msg.is_empty() { code } else { msg }));
+                    }
+                }
+                Frame::Tick => {
+                    return Err(failure(format!(
+                        "daemon request {name}.request timed out after {ms}ms"
+                    ))
+                    .hint(hint));
+                }
+                Frame::Closed => {
+                    return Err(failure(format!(
+                        "daemon connection closed while awaiting {name}.request"
+                    ))
+                    .hint(hint));
+                }
+                f if name == "events.subscribe" => self.queued.push_back(f),
                 _ => {}
             }
         }
