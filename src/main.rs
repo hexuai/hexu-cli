@@ -9,6 +9,7 @@ mod headless;
 mod install;
 mod migrate;
 mod plugins;
+mod proxy;
 mod service;
 mod settings;
 mod shadows;
@@ -287,6 +288,7 @@ fn run(c: &Cli) -> Result<i32> {
         "plugin discover" | "plugin list" | "plugin add" | "plugin update" | "plugin remove" => {
             plugins::repo::command(c, &p)?;
         }
+        "proxy status" | "proxy enable" | "proxy disable" => proxy::run(c, &p)?,
         "doctor" | "status" | "logs" => status::run(c, &p)?,
         "computer-use" => computer_use::command(c)?,
         "service" => service::command(c, &p)?,
