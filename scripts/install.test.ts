@@ -645,7 +645,7 @@ test("installs the Linux CLI, UI and skills when no daemon release is published"
     "hexu-linux-x64": `#!/bin/sh
 case "$*" in
   "install --output text") echo "hexu: no release found for linux-x64" >&2; exit 1 ;;
-  "skills install --all") echo "skills install --all" > "$HEXU_PREFIX/calls" ;;
+  "skills install --all --output text") echo "skills install --all" > "$HEXU_PREFIX/calls" ;;
   *) exit 1 ;;
 esac
 `,
@@ -689,7 +689,7 @@ function macWithoutDaemon(): void {
   const cli = `#!/bin/sh
 case "$*" in
   "install --output text") printf 'hexu: %s\\n' "$DAEMON_ERROR" >&2; exit 3 ;;
-  "skills install --all") echo "skills install --all" >> "$HEXU_PREFIX/calls" ;;
+  "skills install --all --output text") echo "skills install --all" >> "$HEXU_PREFIX/calls" ;;
   *) exit 1 ;;
 esac
 `;
@@ -971,6 +971,7 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
       const partial = await runRealInstallSh(partialHome);
       assert.equal(partial.status, 0, partial.output);
       assert.match(partial.output, /hexu-server is not published for linux-x64 yet/);
+      assert.doesNotMatch(partial.output, /^\{"installed":/m);
       assert.deepEqual(readdirSync(join(partial.prefix, "bin")), ["hexu", "hexu-ui"]);
       assert.equal(existsSync(join(partial.prefix, "share", "applications", "hexu.desktop")), true);
       assert.equal(existsSync(join(partialHome, ".agents", "skills", "hexu", "SKILL.md")), true);
@@ -1067,6 +1068,27 @@ test("install.sh + hexu install preserves an existing regular Paseo install byte
     ? JSON.parse(readFileSync(join(opt, "hexu-ui-macos.json"), "utf8")).tag
     : readFileSync(join(opt, "current", ".hexu-ui-tag"), "utf8").trim();
   assert.equal(uiTag, "hexu-ui-v1.0.0");
+
+  // 5. A temporary gap in platform builds leaves the installed gateway active.
+  reset(true);
+  releaseIn(CLI_REPO, "hexu-v1.0.0", { [`hexu-${realHost}`]: hexuBinary });
+  releaseIn(SERVER_REPO, "hexu-server-v0.23.3", { "hexu-server-windows-x64.exe": "other host" });
+  releaseIn(UI_REPO, "hexu-ui-v1.1.14", IS_MAC ? { [DMG]: image("v1") } : { "hexu-ui-linux-x64": mockLinuxUi });
+  const current = join(updateDone.prefix, "opt", "hexu", "current");
+  const activeRelease = readlinkSync(current);
+  const gateway = join(current, "hexu-server");
+  const activeGateway = readFileSync(gateway);
+  const activeInode = lstatSync(gateway).ino;
+  const noPlatformBuild = await runRealInstallSh(freshHome);
+  assert.equal(noPlatformBuild.status, 0, noPlatformBuild.output);
+  assert.match(noPlatformBuild.output, /Keeping installed gateway hexu-server-v0\.23\.2-2/);
+  assert.doesNotMatch(noPlatformBuild.output, /connect to another computer|Once hexu-server is published/);
+  assert.match(noPlatformBuild.output, /start the daemon on this computer|setup starts the daemon/);
+  assert.doesNotMatch(noPlatformBuild.output, /^\{"installed":/m);
+  assert.equal(readlinkSync(current), activeRelease);
+  assert.deepEqual(readFileSync(gateway), activeGateway);
+  assert.equal(lstatSync(gateway).ino, activeInode);
+
   assert.deepEqual(readFileSync(existingBin), origBin);
   assert.deepEqual(readFileSync(existingConfig), origConfig);
   assert.deepEqual(readFileSync(existingDb), origDb);

@@ -608,8 +608,7 @@ daemon_unpublished() {
   return 1
 }
 
-# An explicit file install bypasses the CLI's published release selection.
-installed_gateway_at_least() {
+installed_gateway() {
   gateway_dir="$PREFIX/opt/hexu/current"
   if [ ! -x "$gateway_dir/hexu-server" ] && [ ! -x "$gateway_dir/hexud" ] && [ ! -x "$gateway_dir/paseo" ]; then
     return 1
@@ -619,6 +618,11 @@ installed_gateway_at_least() {
     hexu-server-v[0-9]* | v[0-9]*) ;;
     *) return 1 ;;
   esac
+}
+
+# An explicit file install bypasses the CLI's published release selection.
+installed_gateway_at_least() {
+  installed_gateway || return 1
   [ "$gateway_tag" = "$1" ] || tag_is_newer "$gateway_tag" "$1"
 }
 
@@ -652,6 +656,7 @@ if [ "$os" = Darwin ]; then
   fi
 fi
 daemon_missing=""
+seed_skills=""
 # Linux leaves the choice of release to hexu. On macOS an empty tag means that none was found above.
 if [ -z "$daemon_tag" ]; then
   if HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" install --output text </dev/null 2>"$tmp_dir/daemon-install.err"; then
@@ -659,12 +664,16 @@ if [ -z "$daemon_tag" ]; then
   else
     status=$?
     # Match only missing-release errors. Preserve other install failures.
-    if daemon_unpublished; then
-      daemon_missing=1
-      printf 'Warning: hexu-server is not published for %s yet.\n' "$host" >&2
-    else
+    if ! daemon_unpublished; then
       cat "$tmp_dir/daemon-install.err" >&2
       daemon_failed "$status"
+    fi
+    seed_skills=1
+    if installed_gateway; then
+      printf 'Keeping installed gateway %s. No new build is available for %s.\n' "$gateway_tag" "$host"
+    else
+      daemon_missing=1
+      printf 'Warning: hexu-server is not published for %s yet.\n' "$host" >&2
     fi
   fi
 elif [ "$daemon_tag" != "$server_latest" ]; then
@@ -681,9 +690,9 @@ fi
 if [ "$host" = "linux-x64" ]; then
   install_newer_linux_ui
 fi
-# `hexu install` adds the skills, and it did not get that far without a daemon.
-if [ -n "$daemon_missing" ]; then
-  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" skills install --all </dev/null
+# Seed skills separately when no gateway release was available to hexu install.
+if [ -n "$seed_skills" ]; then
+  HEXU_PREFIX="$PREFIX" "$BIN_DIR/hexu" skills install --all --output text </dev/null
 fi
 
 case ":${PATH:-}:" in
