@@ -1093,7 +1093,7 @@ fn install(c: &Cli, p: &Paths, t: &Tags, image: bool, include_ui: bool) -> Resul
             if cfg!(target_os = "macos") {
                 ui = update_ui(c, p, ui_tag, image, false)?
             } else if c.has("appimage") && !dir.join(stored).exists()
-                || installed_ui(p).is_some_and(|u| {
+                || installed_ui(p).map_or(c.command == "install", |u| {
                     u.external
                         || u.tag
                             .as_ref()
@@ -1559,10 +1559,12 @@ pub fn run(c: &Cli, p: &Paths) -> Result {
     let installed_ui_tag = desktop.as_ref().and_then(|u| u.tag.as_deref());
     if installing {
         let path = p.release().unwrap_or_else(|| p.opt.join("current"));
+        let server_version = tag.strip_prefix("hexu-server-").unwrap_or(&tag);
         let label = if let Some(ui_tag) = installed_ui_tag.filter(|u| *u != tag) {
-            format!("{tag} (hexu-ui {ui_tag})")
+            let version = ui_tag.strip_prefix("hexu-ui-").unwrap_or(ui_tag);
+            format!("{server_version} (hexu-ui {version})")
         } else {
-            tag.clone()
+            server_version.to_owned()
         };
         c.emit(
             json!({

@@ -685,7 +685,7 @@ fn desktop_version_survives_server_updates_when_its_release_lags() {
 }
 
 #[test]
-fn update_check_describes_an_existing_server_without_a_desktop() {
+fn update_check_describes_a_missing_desktop_and_install_repairs_it() {
     let (f, hub) = (Fixture::new(), GitHub::new());
     hub.publish(&format!("hexu-v{}", env!("CARGO_PKG_VERSION")), "");
     let server = "hexu-server-v1.0.0";
@@ -693,6 +693,7 @@ fn update_check_describes_an_existing_server_without_a_desktop() {
     f.activate("paseo-current", None);
     hub.publish_daemon(server);
     let desktop = "hexu-ui-v2.0.0";
+    let desktop_program = b"#!/bin/sh\necho 'hexu-ui 2.0.0'\n";
     let mut files = hub.files.lock().unwrap();
     files.insert(
         "/repos/hexuai/hexu-ui/releases".into(),
@@ -702,7 +703,11 @@ fn update_check_describes_an_existing_server_without_a_desktop() {
     );
     files.insert(
         format!("/hexuai/hexu-ui/releases/download/{desktop}/hexu-ui-linux-x64.sha256"),
-        format!("{:x}  hexu-ui-linux-x64\n", Sha256::digest(b"test desktop")).into_bytes(),
+        format!("{:x}  hexu-ui-linux-x64\n", Sha256::digest(desktop_program)).into_bytes(),
+    );
+    files.insert(
+        format!("/hexuai/hexu-ui/releases/download/{desktop}/hexu-ui-linux-x64"),
+        desktop_program.to_vec(),
     );
     drop(files);
     let check = f.update(&hub, &["update", "--check", "--output", "text"]);
@@ -710,6 +715,23 @@ fn update_check_describes_an_existing_server_without_a_desktop() {
     let stdout = String::from_utf8_lossy(&check.stdout);
     assert!(stdout.contains("hexu-ui: not installed"), "{stdout}");
     assert!(stdout.contains("hexu update --only-ui"), "{stdout}");
+
+    let installed = parse(&f.update(&hub, &["install"]));
+    assert_eq!(installed["tag"], server);
+    assert_eq!(installed["hexu_ui_tag"], desktop);
+    assert_eq!(installed["changed"], true);
+    assert_eq!(f.current(), "paseo-current");
+    assert_eq!(
+        fs::read(f.opt("paseo-current/hexu-ui")).unwrap(),
+        desktop_program
+    );
+
+    let repeated = f.update(&hub, &["install", "--output", "text"]);
+    assert!(repeated.status.success(), "{repeated:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&repeated.stdout).trim(),
+        "hexu-server v1.0.0 (hexu-ui v2.0.0) is installed already"
+    );
 }
 
 #[test]
