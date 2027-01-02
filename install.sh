@@ -392,12 +392,28 @@ installed_mac_app_tag() {
   printf '%s\n' "$bundle_tag"
 }
 
+find_app_backup() {
+  for backup in "$1"/.hexu.app.*.old "$1"/.hexu.app.old.*; do
+    executable="$backup/Contents/MacOS/hexu-ui"
+    if [ ! -L "$backup" ] && [ -f "$executable" ] && [ -x "$executable" ]; then
+      printf '%s\n' "$backup"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Installs hexu.app into /Applications (or ~/Applications if not writable).
 install_app() {
   system_apps="${HEXU_SYSTEM_APPLICATIONS:-/Applications}"
+  recovery_app=""
   if [ -d "$HOME/Applications/hexu.app" ]; then
     folder="$HOME/Applications"
   elif [ -d "$system_apps/hexu.app" ]; then
+    folder="$system_apps"
+  elif recovery_app="$(find_app_backup "$HOME/Applications")"; then
+    folder="$HOME/Applications"
+  elif recovery_app="$(find_app_backup "$system_apps")"; then
     folder="$system_apps"
   elif [ -d "$system_apps" ] && [ -w "$system_apps" ]; then
     folder="$system_apps"
@@ -405,14 +421,7 @@ install_app() {
     folder="$HOME/Applications"
   fi
   app="$folder/hexu.app"
-  if [ ! -e "$app" ]; then
-    for leftover in "$folder"/.hexu.app.old.*; do
-      if [ -d "$leftover" ]; then
-        mv "$leftover" "$app" || true
-        break
-      fi
-    done
-  fi
+  if [ -n "$recovery_app" ]; then mv "$recovery_app" "$app" || return 1; fi
 
   image=hexu-ui-macos.dmg
   record="$PREFIX/opt/hexu/hexu-ui-macos.json"
@@ -450,7 +459,7 @@ install_app() {
   fi
   old_app=""
   if [ -d "$app" ]; then
-    old_app="$folder/.hexu.app.old.$$"
+    old_app="$folder/.hexu.app.$$.old"
     mv "$app" "$old_app" || return 1
   fi
   if ! mv "$new_app" "$app"; then

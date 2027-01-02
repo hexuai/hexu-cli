@@ -160,6 +160,7 @@ function reset(enableApi = false): void {
 type InstallFixture = {
   existing?: "home" | "system" | "none";
   writableSystemApps?: boolean;
+  interruptedHomeApp?: string;
   linux?: boolean;
   env?: Record<string, string>;
 };
@@ -172,12 +173,12 @@ async function install(opts: InstallFixture = {}) {
   if (opts.writableSystemApps || existing === "system") {
     mkdirSync(systemApps, { recursive: true });
   }
-  const seed = (folder: string) => {
-    const bundle = join(folder, "hexu.app");
+  const seed = (folder: string, name = "hexu.app") => {
+    const bundle = join(folder, name);
     mkdirSync(join(bundle, "Contents", "MacOS"), { recursive: true });
     program(join(bundle, "Contents", "MacOS", "hexu-ui"), "echo old");
   };
-  if (existing === "home") seed(join(home, "Applications"));
+  if (existing === "home") seed(join(home, "Applications"), opts.interruptedHomeApp);
   if (existing === "system") seed(systemApps);
 
   const targetFolder =
@@ -454,6 +455,16 @@ test("installs into /Applications when writable and falls back to ~/Applications
   assert.equal(userDone.version, "one");
   assert.deepEqual(userDone.applications, ["hexu.app"]);
   assert.equal(JSON.parse(userDone.record!).path, userDone.app);
+});
+
+test("recovers an interrupted Mac app install in its original folder", async () => {
+  reset();
+  releaseIn(CLI_REPO, "hexu-v1.0.0", { [HEXU]: hexu("hexu-v1.0.0") });
+  for (const name of [".hexu.app.old.42", ".hexu.app.42.old"]) {
+    const done = await install({ writableSystemApps: true, interruptedHomeApp: name });
+    assert.equal(done.version, "old", done.output);
+    assert.deepEqual(done.applications, ["hexu.app"]);
+  }
 });
 
 test("replaces an app in /Applications and takes its folder over ~/Applications", async () => {

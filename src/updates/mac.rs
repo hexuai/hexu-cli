@@ -147,12 +147,7 @@ pub(super) fn recover(p: &Paths) -> Result {
     for root in &roots {
         let app = root.join("hexu.app");
         if !app.exists()
-            && let Some(old) = files::list(&root).into_iter().rev().find(|v| {
-                v.file_name().is_some_and(|n| {
-                    n.to_string_lossy().starts_with(".hexu.app.")
-                        && n.to_string_lossy().ends_with(".old")
-                })
-            })
+            && let Some(old) = macos_app_backup(root)
         {
             fs::rename(old, &app)?;
             files::sync_dir(root);

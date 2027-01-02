@@ -629,6 +629,25 @@ fn is_macos_app_path(path: &Path) -> bool {
     path.is_absolute() && path.extension().is_some_and(|ext| ext == "app")
 }
 
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn macos_app_backup(root: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    files::list(root).into_iter().rev().find(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.starts_with(".hexu.app.old.")
+                    || name.starts_with(".hexu.app.") && name.ends_with(".old")
+            })
+            && path.symlink_metadata().is_ok_and(|entry| entry.is_dir())
+            && path
+                .join("Contents/MacOS/hexu-ui")
+                .metadata()
+                .is_ok_and(|bin| bin.is_file() && bin.permissions().mode() & 0o111 != 0)
+    })
+}
+
 pub fn installed_ui(p: &Paths) -> Option<Ui> {
     #[cfg(target_os = "macos")]
     {
@@ -1657,6 +1676,22 @@ mod tests {
             assert!(!is_macos_app_path(Path::new(path)), "{path}");
         }
         assert!(is_macos_app_path(Path::new("/Applications/hexu.app")));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn finds_backups_from_both_mac_installers() {
+        for name in [".hexu.app.old.42", ".hexu.app.42.old"] {
+            let root = tempfile::tempdir().unwrap();
+            let backup = root.path().join(name);
+            let bin_dir = backup.join("Contents/MacOS");
+            fs::create_dir_all(&bin_dir).unwrap();
+            fs::create_dir(root.path().join(".hexu.app.old.99")).unwrap();
+            assert_eq!(macos_app_backup(root.path()), None);
+            let exe = bin_dir.join("hexu-ui");
+            fs::write(&exe, "previous app").unwrap();
+            files::mode(&exe, 0o755).unwrap();
+            assert_eq!(macos_app_backup(root.path()), Some(backup));
+        }
     }
     #[test]
     fn tracks() {
