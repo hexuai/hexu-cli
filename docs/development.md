@@ -8,11 +8,14 @@
 
 ## Build and test
 
-Run the full locked unit and CLI test suites:
+Run the full locked unit, CLI, and documentation checks:
 
 ```sh
 gust cargo test --locked -j 64
+python3 scripts/check-docs.py
 ```
+
+Follow the canonical [Hexu documentation standard](https://github.com/hexuai/hexu/blob/main/docs/documentation-standard.md) when editing Markdown files.
 
 Build and run the CLI integration suite:
 
@@ -42,4 +45,4 @@ See [build ownership](architecture.md#build-ownership) for the Windows installer
 
 1. Bump `VERSION` (semver `X.Y.Z`).
 2. Tag `hexu-vX.Y.Z` (or `hexu-vX.Y.Z-N` for re-cuts) and push.
-3. `.github/workflows/release.yml` builds Linux x64, Windows x64 (`hexu-windows-x64.exe`), and optional macOS binaries, verifies `SHA256SUMS`, and publishes the GitHub release.
+3. `.github/workflows/release.yml` builds Linux x64, Windows x64 (`hexu-windows-x64.exe`), and optional macOS binaries, verifies `SHA256SUMS`, and publishes the GitHub release. Follow the [Hexu release notes standard](https://github.com/hexuai/hexu/blob/main/docs/release-notes-standard.md) for release notes.
