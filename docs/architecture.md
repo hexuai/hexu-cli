@@ -16,9 +16,8 @@ The installer and updater resolve each component from its own repository and tag
 | Release repository | Tag series | Delivers |
 | --- | --- | --- |
 | [hexuai/hexu-cli](https://github.com/hexuai/hexu-cli/releases) | `hexu-v*` | CLI |
-| [hexuai/hexu](https://github.com/hexuai/hexu/releases) | `hexu-installer-v*` | Windows installer |
 | [hexuai/hexu-ui](https://github.com/hexuai/hexu-ui/releases) | `hexu-ui-v*` | UI programs. Releases up to 1.1.17 also have the desktop packages |
-| [hexuai/hexu](https://github.com/hexuai/hexu/releases) | `hexu-packages-v*` | Desktop packages of the `hexu-ui-v*` release with the same version: AppImage, Flatpak and macOS disk image |
+| [hexuai/hexu](https://github.com/hexuai/hexu/releases) | `hexu-packages-v*` | Windows installer, Linux AppImage and Flatpak, and macOS DMG for the matching `hexu-ui-v*` release. The DMG can arrive after Windows and Linux. |
 | [hexuai/hexu-server](https://github.com/hexuai/hexu-server/releases) | `hexu-server-v*` | Self-extracting bundle with the gateway, sibling backend binaries, and bundled plugins |
 
 The gateway and its bundled `hexu-paseo` backend have separate versions. Run `hexu update --check` to see available component updates.

@@ -1726,7 +1726,10 @@ mod tests {
         let old = published("hexu-ui-v1.1.17", &[RAW, APPIMAGE, DMG, FLATPAK]);
         let ui = [published("hexu-ui-v1.1.18", &[RAW]), old];
         let installer = published("hexu-installer-v9.0.0", &[APPIMAGE, DMG, FLATPAK]);
-        let all = published("hexu-packages-v1.1.18", &[APPIMAGE, DMG, FLATPAK]);
+        let all = published(
+            "hexu-packages-v1.1.18",
+            &[APPIMAGE, DMG, FLATPAK, "hexu-installer-windows-x64.exe"],
+        );
         let pick = |packages: &[Json], asset: &str| select_ui(packages, &ui, asset, Channel::Stable);
         for asset in [APPIMAGE, DMG, FLATPAK] {
             assert!(packaged(asset), "{asset}");

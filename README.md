@@ -60,7 +60,7 @@ They use the proxy in `HTTPS_PROXY` or `ALL_PROXY`: `http://`, `https://`, `sock
 
 ## Releases
 
-`hexu-v*` releases contain the CLI. The Windows installer has its own `hexu-installer-v*` releases in `hexuai/hexu`. The UI and Tokio server gateway publish on [independent release tracks](docs/architecture.md#component-releases).
+`hexu-v*` releases contain the CLI. The `hexuai/hexu` desktop release ships Windows, Linux, and macOS together. See [component releases](docs/architecture.md#component-releases).
 
 ## Documentation
 
