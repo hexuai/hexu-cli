@@ -381,10 +381,15 @@ function splitUi(): void {
 for (const api of [true, false]) {
   const how = api ? "with" : "without";
 
-  test(`takes the macOS app from the package release, ${how} the releases API`, async () => {
+  test(`takes the macOS app from the unified desktop release, ${how} the releases API`, async () => {
     reset(api);
     splitUi();
-    releaseIn(PACKAGES_REPO, "hexu-packages-v1.1.18", { [DMG]: image("1.1.18") }, { makeLatest: false });
+    releaseIn(PACKAGES_REPO, "hexu-packages-v1.1.18", {
+      "hexu-installer-windows-x64.exe": "installer",
+      "hexu-ui-linux-x64.AppImage": "appimage",
+      "hexu-ui-linux-x64.flatpak": "flatpak",
+      [DMG]: image("1.1.18"),
+    });
     const done = await install();
     assert.equal(done.status, 0, done.output);
     assert.equal(done.version, "1.1.18");
