@@ -142,6 +142,21 @@ fn sandbox(p: &Paths) -> Result<Vec<String>> {
         Ok(vec![])
     }
 }
+/// Keeps Windows background daemon invocations detached from the calling console
+/// without creating a visible console window (`CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`).
+#[cfg(any(windows, test))]
+pub(crate) const WINDOWS_DETACHED_BACKGROUND_FLAGS: u32 = 0x0800_0000 | 0x0000_0200;
+
+pub(crate) fn detach_background_console(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(WINDOWS_DETACHED_BACKGROUND_FLAGS);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
 fn cmd(p: &Paths, bin: &Path, prefix: &[String], args: &[&str]) -> Command {
     let mut cmd = if let Some((exe, rest)) = prefix.split_first() {
         let mut c = Command::new(exe);
@@ -155,6 +170,7 @@ fn cmd(p: &Paths, bin: &Path, prefix: &[String], args: &[&str]) -> Command {
         .arg("--home")
         .arg(&p.home)
         .arg("--json");
+    detach_background_console(&mut cmd);
     #[cfg(windows)]
     if args[0] == "start" {
         windows::agent_env(&mut cmd)
@@ -465,14 +481,15 @@ fn try_warm_handover(
     }
     c.note("warming replacement daemon in the background before atomic handover");
     let limit = window().as_secs().to_string();
-    let out = match Command::new(bin)
+    let mut command = Command::new(bin);
+    command
         .args(["daemon", "handover", "--home"])
         .arg(&p.home)
         .arg("--binary")
         .arg(bin)
-        .args(["--timeout", &limit, "--json"])
-        .output()
-    {
+        .args(["--timeout", &limit, "--json"]);
+    detach_background_console(&mut command);
+    let out = match command.output() {
         Ok(o) => o,
         Err(_) => return WarmHandoverOutcome::Unavailable,
     };
@@ -892,4 +909,17 @@ fn a_failed_start_names_a_taken_port() {
         thread::sleep(Duration::from_millis(10));
     }
     assert!(port_conflict("/run/paseo.sock").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn windows_detached_background_flags_avoid_mutually_exclusive_detached_process() {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    assert_eq!(
+        WINDOWS_DETACHED_BACKGROUND_FLAGS,
+        CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    );
+    assert_eq!(WINDOWS_DETACHED_BACKGROUND_FLAGS & DETACHED_PROCESS, 0);
 }
