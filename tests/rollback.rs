@@ -806,3 +806,85 @@ fn a_working_hexu_is_kept_for_a_rollback() {
         "the one that was left, and a copy of this one"
     );
 }
+
+#[test]
+fn warm_handover_rolls_back_release_without_stopping_live_daemon() {
+    let f = Fixture::new();
+    let v1 = f.opt("paseo-1");
+    let v2 = f.opt("paseo-2");
+    fs::create_dir_all(&v1).unwrap();
+    fs::create_dir_all(&v2).unwrap();
+    program("/bin/sleep", v1.join("paseo-daemon"));
+    program("/bin/sleep", v2.join("paseo-daemon"));
+    fs::write(v1.join(".hexu-tag"), "hexu-server-v1.0.0\n").unwrap();
+    fs::write(v2.join(".hexu-tag"), "hexu-server-v2.0.0\n").unwrap();
+    fs::write(v1.join(".hexu-verified"), "1\n").unwrap();
+
+    // v1 starts normally and advertises handover.json; v2 fails warm-up and reports rolledBack: true.
+    let v1_script = format!(
+        "#!/bin/sh\n{DAEMON}\n"
+    );
+    let v2_script = r#"#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd -P)
+state="$HOME/daemon.pid"
+echo "paseo-2 $*" >> "$HOME/calls"
+case "$1 $2" in
+  "daemon status")
+    if [ -s "$state" ] && kill -0 "$(cat "$state")" 2>/dev/null; then
+      echo "{\"pid\":$(cat "$state"),\"workerPid\":$(cat "$state"),\"listen\":\"unix:/none\",\"connectedDaemon\":\"reachable\"}"
+    else
+      echo '{"pid":null}'
+    fi
+    ;;
+  "daemon handover")
+    echo "{\"ok\":false,\"rolledBack\":true,\"activePid\":$(cat "$state"),\"error\":\"simulated plugin failure\"}"
+    exit 1
+    ;;
+  "daemon stop")
+    echo "UNEXPECTED_STOP" >> "$HOME/calls"
+    exit 99
+    ;;
+esac
+"#;
+    fs::write(v1.join("hexu-server"), v1_script).unwrap();
+    fs::set_permissions(v1.join("hexu-server"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(v2.join("hexu-server"), v2_script).unwrap();
+    fs::set_permissions(v2.join("hexu-server"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    symlink("paseo-1", f.opt("current")).unwrap();
+    fs::write(f.opt("release"), "hexu-server-v1.0.0\n").unwrap();
+    let started = f.data(&["start"]);
+    let old_pid = started["pid"].as_u64().unwrap() as u32;
+
+    // Publish handover.json matching the live v1 daemon.
+    fs::write(
+        f.path("home/handover.json"),
+        json!({
+            "protocol": 1,
+            "pid": old_pid,
+            "endpoint": "/tmp/mock-handover.sock",
+            "token": "deadbeef"
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Activate v2 as unverified new release and run `hexu restart`.
+    fs::remove_file(f.opt("current")).unwrap();
+    symlink("paseo-2", f.opt("current")).unwrap();
+    fs::write(f.opt("previous"), "paseo-1\n").unwrap();
+    fs::write(f.opt("release"), "hexu-server-v2.0.0\n").unwrap();
+
+    let out = f.run(&["restart"]);
+    assert!(!out.status.success(), "{out:?}");
+    let msg = message(&out);
+    assert!(msg.contains("zero downtime"), "{msg}");
+    assert!(msg.contains(&old_pid.to_string()), "{msg}");
+
+    // Symlink rolled back to paseo-1, old daemon PID is STILL ALIVE, and daemon stop was NEVER called!
+    assert_eq!(fs::read_link(f.opt("current")).unwrap(), PathBuf::from("paseo-1"));
+    assert_eq!(f.daemon(), Some(old_pid as i32));
+    assert_eq!(unsafe { libc::kill(old_pid as i32, 0) }, 0);
+    let calls = fs::read_to_string(f.path("calls")).unwrap();
+    assert!(!calls.contains("UNEXPECTED_STOP"), "{calls}");
+}
