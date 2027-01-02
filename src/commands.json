@@ -52,7 +52,7 @@
   "commands": [
     {
       "name": "install",
-      "description": "Install the latest release, or a local build. Installs hexu-server, seeds bundled plugins in ~/.hexu/server/paseo/plugins on fresh or hexu-managed homes (leaving unmigrated existing Paseo homes untouched until you run hexu migrate or hexu plugins sync), and on Linux x64 and Windows x64 installs the hexu-ui desktop client. Pass --appimage on Linux x64 to install hexu-ui as an AppImage. A local build needs its .sha256 file beside it and is always installed, with the hexu-ui beside it if there is one.",
+      "description": "Install hexu-server. On Linux x64 and Windows x64, also installs the available desktop release. On macOS, updates an existing hexu.app. To install the Mac app for the first time, run hexu update --only-ui. On Linux x64, --appimage selects the AppImage. Seeds bundled plugins in fresh or hexu-managed homes. To seed an unmigrated Paseo home, run hexu migrate or hexu plugins sync. A local server build needs its .sha256 file beside it and can include a neighboring hexu-ui binary on Linux x64 or Windows x64.",
       "effects": "idempotent",
       "mutating": true,
       "args": [

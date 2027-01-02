@@ -888,7 +888,7 @@ fn update_ui(c: &Cli, p: &Paths, tag: &str, image: bool, required: bool) -> Resu
     mac::recover(p)?;
     let ui = installed_ui(p);
     if cfg!(target_os = "macos") && !required && ui.is_none() {
-        c.note("install the macOS desktop client with: hexu update --only hexu-ui");
+        c.note("Install the macOS desktop app with hexu update --only-ui");
         return Ok(false);
     }
     if let Some(old) = ui
